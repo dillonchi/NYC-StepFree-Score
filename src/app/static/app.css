@@ -16,11 +16,6 @@
   --interactive: #0f62fe;
   --interactive-hover: #0050e6;
   --shell: #161616;
-  --low: #ff8389;
-  --moderate: #da1e28;
-  --high: #a2191f;
-  --severe: #520408;
-  --no-data: #697077;
 }
 
 * { box-sizing: border-box; }

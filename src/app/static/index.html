@@ -52,6 +52,10 @@
           <button data-agg="max" aria-pressed="false">Max bottleneck</button>
           <button data-agg="p75" aria-pressed="false">P75</button>
         </div>
+        <div class="slider">
+          <label for="opacity"><span>Hex opacity</span><output id="opacity-value"></output></label>
+          <input type="range" id="opacity" min="0" max="100" step="5" value="70">
+        </div>
         <label class="check">
           <input type="checkbox" id="dots">
           <span>Show intersection dots (zoom 15+)</span>

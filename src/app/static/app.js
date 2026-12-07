@@ -1,6 +1,6 @@
 "use strict";
 
-const COLORS = ["#ff8389", "#da1e28", "#a2191f", "#520408", "#697077"];
+const COLORS = ["#f1c21b", "#ff832b", "#fa4d56", "#520408", "#697077"];
 const NO_DATA = 4;
 const LOOP_MS = 2500;
 const DOT_ZOOM = 15;
@@ -16,6 +16,7 @@ const state = {
   result: null,
   layers: [],
   selected: null,
+  opacity: 0.7,
   loopTimer: null,
   loopIndex: 0,
   scoreSeq: 0,
@@ -61,7 +62,7 @@ function addBasemap(key) {
 
 /* ---------- Controls ---------- */
 function buildSliders() {
-  document.querySelectorAll(".slider").forEach((box) => {
+  document.querySelectorAll(".slider[data-key]").forEach((box) => {
     const { key, label, min, max, step } = box.dataset;
     box.innerHTML = `<label for="s-${key}"><span>${label}</span><output id="o-${key}"></output></label>
       <input type="range" id="s-${key}" min="${min}" max="${max}" step="${step}">`;
@@ -76,7 +77,7 @@ function buildSliders() {
 
 function syncControls() {
   const p = state.params;
-  document.querySelectorAll(".slider").forEach((box) => {
+  document.querySelectorAll(".slider[data-key]").forEach((box) => {
     const key = box.dataset.key;
     const input = $(`s-${key}`);
     input.value = p[key];
@@ -156,11 +157,12 @@ function cellStyle(index) {
   const dotsShown = map.hasLayer(dotLayer);
   return {
     fillColor: COLORS[category],
-    fillOpacity: category === NO_DATA ? 0.35 : dotsShown ? 0.25 : 0.75,
+    // Empty cells stay fainter than scored ones; dots need a quieter background.
+    fillOpacity: category === NO_DATA ? state.opacity * 0.5 : dotsShown ? Math.min(state.opacity, 0.25) : state.opacity,
     color: selected ? "#0f62fe" : "#ffffff",
     // Borders would wash out the fill while hexes are only a few pixels wide.
     weight: selected ? 3 : map.getZoom() >= 13 ? 0.5 : 0,
-    opacity: selected ? 1 : 0.6,
+    opacity: selected ? 1 : Math.min(state.opacity, 0.6),
   };
 }
 
@@ -195,7 +197,7 @@ function renderInspector() {
   $("i-score").textContent = empty ? "–" : cells.score[i].toFixed(1);
   $("i-tag").textContent = state.config.categories[category];
   $("i-tag").style.background = COLORS[category];
-  $("i-tag").style.color = category === 0 ? "#161616" : "#ffffff";
+  $("i-tag").style.color = category < 3 ? "#161616" : "#ffffff";
   $("i-count").textContent = cells.count[i];
   $("i-ramps").textContent = empty ? "–" : cells.avg_ramps[i].toFixed(1);
   $("i-midblock").textContent = cells.midblock_count[i];
@@ -357,6 +359,15 @@ async function init() {
     syncControls();
     score();
   }));
+  const opacity = $("opacity");
+  const applyOpacity = () => {
+    state.opacity = opacity.value / 100;
+    opacity.style.setProperty("--fill", `${opacity.value}%`);
+    $("opacity-value").textContent = `${opacity.value}%`;
+    paint();
+  };
+  opacity.addEventListener("input", applyOpacity);
+  applyOpacity();
   $("loop").addEventListener("click", toggleLoop);
   $("sweep").addEventListener("click", runSweep);
   $("sweep-close").addEventListener("click", () => $("sweep-dialog").close());
