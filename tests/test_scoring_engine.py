@@ -12,6 +12,7 @@ from src.pipeline.scoring_engine import (
     ScoreParams,
     ScoringData,
     run_sensitivity_loop,
+    score_intersections,
     score_intersections_and_aggregate,
 )
 
@@ -35,10 +36,10 @@ def toy_data() -> ScoringData:
 
 
 class ScoringTest(unittest.TestCase):
-    # Default scores: 0, 70*0.5 + 20 = 55, 70*0.75 + 20 + 10 = 82.5
+    # Default scores: 0, 70*0.5 + 20/7 (200 m is 25 m past a 175 m reach), 70*0.75 + 20 + 10 = 82.5
     def test_mean_max_and_p75(self):
         data = toy_data()
-        for mode, expected in [("mean", 45.833), ("max", 82.5), ("p75", 68.75)]:
+        for mode, expected in [("mean", 40.119), ("max", 82.5), ("p75", 60.179)]:
             result = score_intersections_and_aggregate(ScoreParams(agg_mode=mode), data)
             self.assertAlmostEqual(result["score"][0], expected, places=2, msg=mode)
             parts = result["ramp_pts"][0] + result["transit_pts"][0] + result["subway_pts"][0]
@@ -63,7 +64,19 @@ class ScoringTest(unittest.TestCase):
 
     def test_radius_changes_bus_points(self):
         result = score_intersections_and_aggregate(ScoreParams(bus_radius_m=400), toy_data())
-        self.assertAlmostEqual(result["transit_pts"][0], 20 / 3, places=6)
+        self.assertAlmostEqual(result["transit_pts"][0], 20 * 0.25 / 3, places=6)
+
+    def test_transit_penalty_grows_from_reach_to_twice_reach(self):
+        data = toy_data()
+        data.stepfree_m = np.array([175.0, 262.5, 900.0])
+        points = score_intersections(ScoreParams(), data)[2]
+        np.testing.assert_allclose(points, [0.0, 10.0, 20.0])
+
+    def test_cell_distances_report_closest_and_farthest(self):
+        distances = toy_data().cell_distances(0)
+        self.assertEqual(distances["bus"], [50.0, 500.0])
+        self.assertEqual(distances["non_ada_subway"], [100.0, 1000.0])
+        self.assertIsNone(toy_data().cell_distances(1))
 
     def test_any_step_free_option_in_reach_removes_the_penalty(self):
         # Intersections two and three are beyond 175 m of a bus stop.

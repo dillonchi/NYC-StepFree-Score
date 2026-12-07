@@ -21,7 +21,7 @@ The first start downloads any missing raw files, builds the intersection feature
 
 Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
 
-Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), no step-free transit within reach (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), distance beyond reach of step-free transit (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and a non-ADA or partly ADA subway station nearby. All three are barrier points, so higher is worse. The transit part is zero within reach (175 m by default) and rises evenly to full at twice that distance. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
 
 Read the scores with two limits in mind:
 

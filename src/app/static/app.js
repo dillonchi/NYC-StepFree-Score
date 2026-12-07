@@ -297,16 +297,19 @@ function renderInspector() {
   const parts = [
     ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
     ["No step-free transit in reach", cells.transit_pts[i], (p.w_bus / total) * 100,
-      `${of(cells.no_transit_count[i])} more than ${p.bus_radius_m} m from any bus stop, accessible station or ferry landing`],
+      `${of(cells.no_transit_count[i])} more than ${p.bus_radius_m} m from any bus stop, accessible station or ferry landing. Full penalty from ${p.bus_radius_m * 2} m.`],
     ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
       `${of(cells.subway_near_count[i])} within ${p.subway_radius_m} m of a non-ADA station`],
   ];
   $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight, detail]) => `
     <div class="bar">
-      <p><span>${label}</span><span>${points.toFixed(1)} of ${weight.toFixed(1)}</span></p>
+      <p><span>${label}</span><span>${points ? `+${points.toFixed(1)} of ${weight.toFixed(1)}` : "no penalty"}</span></p>
       <div role="img" aria-label="${label}: ${points.toFixed(1)} of ${weight.toFixed(1)} points"><i style="width:${weight ? (points / weight) * 100 : 0}%"></i></div>
       ${detail ? `<p class="helper">${detail}</p>` : ""}
     </div>`).join("");
+
+  $("i-bars-title").hidden = empty;
+  showDistances(props.h3_index);
 
   const how = {
     mean: "Cell = mean of its intersection scores.",
@@ -316,6 +319,45 @@ function renderInspector() {
   $("i-formula").textContent = empty
     ? "No curb ramp records in this cell, so it is not scored."
     : `${state.result.formula}\n\n${how}\n${parts.map((part) => part[1].toFixed(1)).join(" + ")} = ${cells.score[i].toFixed(1)}`;
+}
+
+const DISTANCE_LABELS = {
+  bus: "Bus stop",
+  ada_subway: "Accessible subway",
+  rail: "Accessible rail",
+  ferry: "Ferry landing",
+  non_ada_subway: "Non-ADA subway (penalized)",
+};
+const distanceCache = new Map(); // distances never change with the sliders
+
+function meters(value) {
+  return value < 1000 ? `${Math.round(value)} m` : `${(value / 1000).toFixed(1)} km`;
+}
+
+async function showDistances(cell) {
+  const list = $("i-distances");
+  if (list.dataset.cell === cell) return;
+  list.dataset.cell = cell;
+  list.replaceChildren();
+  try {
+    if (!distanceCache.has(cell)) distanceCache.set(cell, (await api(`/api/cells/${cell}`)).distances);
+    if (list.dataset.cell !== cell) return; // another cell was picked while loading
+    const distances = distanceCache.get(cell);
+    list.replaceChildren(...Object.entries(DISTANCE_LABELS).filter(() => distances).map(([key, label]) => {
+      const row = document.createElement("div");
+      const [near, far] = distances[key];
+      const range = meters(near) === meters(far) ? meters(near) : `${meters(near)} to ${meters(far)}`;
+      const term = document.createElement("dt");
+      const value = document.createElement("dd");
+      term.textContent = label;
+      value.textContent = range;
+      row.append(term, value);
+      return row;
+    }));
+  } catch (error) {
+    delete list.dataset.cell;
+    setStatus(`Could not load distances: ${error.message}`, true);
+  }
 }
 
 /* ---------- Intersection dots ---------- */

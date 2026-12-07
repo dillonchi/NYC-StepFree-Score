@@ -23,6 +23,16 @@ SEVERE, NO_DATA = 3, 4
 MIDBLOCK_RAMPS = 2
 MIDBLOCK_ISOLATION_M = 50.0
 
+# The transit penalty is zero within reach and rises evenly to full at this multiple of it.
+FULL_PENALTY_MULTIPLE = 2.0
+DISTANCE_COLUMNS = {
+    "bus": "nearest_bus_m",
+    "ada_subway": "nearest_ada_subway_m",
+    "rail": "nearest_accessible_rail_m",
+    "ferry": "nearest_ferry_m",
+    "non_ada_subway": "nearest_non_ada_subway_m",
+}
+
 
 @dataclass(frozen=True)
 class ScoreParams:
@@ -46,7 +56,8 @@ class ScoreParams:
         wr, wb, ws = self.weights()
         return (
             f"score = {wr:.1f} × (1 − min(ramps, expected) / expected)"
-            f" + {wb:.1f} × [nearest step-free transit > {self.bus_radius_m:.0f} m]"
+            f" + {wb:.1f} × clamp((step-free distance − {self.bus_radius_m:.0f}) /"
+            f" {self.bus_radius_m * (FULL_PENALTY_MULTIPLE - 1):.0f}, 0, 1)"
             f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m:.0f} m]"
             f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
         )
@@ -79,10 +90,9 @@ class ScoringData:
         self.cell = cell.to_numpy()[order].astype(np.int64)
         self.ramps = frame["ramp_count"].to_numpy(float)
         # Closest of: bus stop, accessible subway, accessible rail station, ferry landing.
-        self.stepfree_m = frame[
-            ["nearest_bus_m", "nearest_ada_subway_m", "nearest_accessible_rail_m", "nearest_ferry_m"]
-        ].to_numpy(float).min(axis=1)
-        self.subway_m = frame["nearest_non_ada_subway_m"].to_numpy(float)
+        self.distances = {name: frame[column].to_numpy(float) for name, column in DISTANCE_COLUMNS.items()}
+        self.stepfree_m = np.minimum.reduce([self.distances[k] for k in ("bus", "ada_subway", "rail", "ferry")])
+        self.subway_m = self.distances["non_ada_subway"]
         self.lat = frame["lat"].to_numpy(float)
         self.lon = frame["lon"].to_numpy(float)
         self.midblock = (
@@ -98,6 +108,13 @@ class ScoringData:
         self.starts = np.concatenate([[0], np.cumsum(self.sizes)[:-1]]).astype(np.int64)
         self.avg_ramps = self._per_cell_mean(self.ramps)
         self.midblock_count = self.per_cell_count(self.midblock)
+
+    def cell_distances(self, index: int) -> dict | None:
+        """[closest, farthest] meters to each kind of stop across the cell's intersections."""
+        inside = self.cell == index
+        if not inside.any():
+            return None
+        return {k: [float(v[inside].min()), float(v[inside].max())] for k, v in self.distances.items()}
 
     def per_cell_count(self, flags: np.ndarray) -> np.ndarray:
         return np.bincount(self.cell[flags], minlength=len(self.cell_ids))
@@ -127,7 +144,8 @@ def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndar
     target = float(params.target_ramps)
     expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
     ramp = wr * (1.0 - np.minimum(data.ramps, expected) / expected)
-    transit = wb * (data.stepfree_m > params.bus_radius_m)
+    over = data.stepfree_m - params.bus_radius_m
+    transit = wb * np.clip(over / (params.bus_radius_m * (FULL_PENALTY_MULTIPLE - 1)), 0.0, 1.0)
     subway = ws * (data.subway_m <= params.subway_radius_m)
     return ramp + transit + subway, ramp, transit, subway
 

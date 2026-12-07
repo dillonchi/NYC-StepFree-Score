@@ -166,6 +166,14 @@ def grid():
     return FileResponse(LAND_GRID_GEOJSON, media_type="application/geo+json")
 
 
+@app.get("/api/cells/{cell}")
+def cell_detail(cell: str):
+    data = state["data"]
+    if cell not in data.cell_ids:
+        raise HTTPException(404, "No such cell on this map")
+    return {"distances": data.cell_distances(data.cell_ids.index(cell))}
+
+
 @app.get("/api/transit")
 def transit_layers():
     return {"available": sorted(p.stem for p in TRANSIT_DIR.glob("*.geojson"))}
