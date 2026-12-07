@@ -50,7 +50,7 @@ fi
 if [ "$REBUILD" -eq 1 ] \
    || [ ! -s data/processed/nyc_intersections_features.parquet ] \
    || [ ! -s data/processed/nyc_h3_land_grid.geojson ] \
-   || ! "$PY" -c 'import pyarrow.parquet as p, sys; sys.exit("nearest_ferry_m" not in p.read_schema("data/processed/nyc_intersections_features.parquet").names)'; then
+   || ! "$PY" -c 'import pyarrow.parquet as p, sys; sys.exit("ferry_t0_m" not in p.read_schema("data/processed/nyc_intersections_features.parquet").names)'; then
   echo "--> Preparing data"
   "$PY" src/pipeline/fetch_raw_data.py   # downloads only the raw files that are missing
   "$PY" src/cleaning/clean_transit.py

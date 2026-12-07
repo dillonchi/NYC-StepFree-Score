@@ -129,14 +129,16 @@ def gtfs_features(
     return features
 
 
-def accessible_stops(layer: str) -> list[tuple[float, float]]:
-    """(lon, lat) of stops the feed marks wheelchair accessible, downloading it if needed."""
+def feed_paths(layer: str) -> list[Path]:
+    """The layer's GTFS zips, downloading missing ones. Unsaved manual feeds are left out."""
+    return [path for name, url in LAYERS[layer]["feeds"] if (path := _cached(name, url))]
+
+
+def stops_of(layer: str, accessible_only: bool = True) -> list[tuple[str, float, float]]:
+    """(station id, lon, lat) of the layer's stops; platforms report their parent station."""
     config = LAYERS[layer]
     points = []
-    for name, url in config["feeds"]:
-        path = _cached(name, url)
-        if path is None:  # manual feed that has not been saved
-            continue
+    for path in feed_paths(layer):
         with zipfile.ZipFile(path) as feed:
             served = None
             if config.get("route_type"):
@@ -144,10 +146,11 @@ def accessible_stops(layer: str) -> list[tuple[float, float]]:
                 trips = {r["trip_id"] for r in _rows(feed, "trips.txt") if r["route_id"] in routes}
                 served = {r["stop_id"] for r in _rows(feed, "stop_times.txt") if r["trip_id"] in trips}
             for row in _rows(feed, "stops.txt"):
-                if row.get("wheelchair_boarding") != "1":  # GTFS: 1 = accessible, 2 = not, 0 = unknown
+                # GTFS wheelchair_boarding: 1 = accessible, 2 = not, 0 = unknown
+                if accessible_only and row.get("wheelchair_boarding") != "1":
                     continue
                 if served is None or row["stop_id"] in served:
-                    points.append(tuple(_point(row, "stop")))
+                    points.append((row.get("parent_station") or row["stop_id"], *_point(row, "stop")))
     return points
 
 

@@ -26,6 +26,10 @@ MIDBLOCK_ISOLATION_M = 50.0
 
 # The transit penalty is zero within reach and rises evenly to full at this multiple of it.
 FULL_PENALTY_MULTIPLE = 2.0
+MODES = ("bus", "subway", "rail", "ferry")  # step-free ways to travel
+# (minimum weekday departures per hour, share of full service credit). Six an hour, one
+# every 10 minutes, is full service; the last tier is anything served less than hourly.
+SERVICE_TIERS = ((6, 1.0), (5, 5 / 6), (4, 4 / 6), (3, 3 / 6), (2, 2 / 6), (1, 1 / 6), (0, 1 / 12))
 DISTANCE_COLUMNS = {
     "bus": "nearest_bus_m",
     "ada_subway": "nearest_ada_subway_m",
@@ -40,12 +44,17 @@ class ScoreParams:
     # w_bus and bus_radius_m now cover all step-free transit; the names are kept so
     # saved profiles keep loading.
     w_ramp: float = 70
-    w_bus: float = 20
-    w_subway: float = 10
+    w_bus: float = 30
+    w_subway: float = 0
     target_ramps: int = 8
     bus_radius_m: float = 175
     subway_radius_m: float = 150
     agg_mode: str = "mean"  # "mean" | "max" | "p75"
+    m_bus: float = 100  # how much each mode counts, percent of the transit points
+    m_subway: float = 100
+    m_rail: float = 100
+    m_ferry: float = 25
+    freq_weight: float = 100  # percent; 0 ignores how often a stop is served
 
     def weights(self) -> tuple[float, float, float]:
         """Weights rescaled to sum to 100 (all zero stays all zero)."""
@@ -58,10 +67,13 @@ class ScoreParams:
         reach = self.bus_radius_m * FEET_PER_METER
         return (
             f"score = {wr:.1f} × min(ramps, expected) / expected"
-            f" + {wb:.1f} × (1 − clamp((step-free distance − {reach:.0f} ft) /"
-            f" {reach * (FULL_PENALTY_MULTIPLE - 1):.0f} ft, 0, 1))"
+            f" + {wb:.1f} × best of [mode share × service × closeness]"
             f" + {ws:.1f} × [non-ADA subway farther than {self.subway_radius_m * FEET_PER_METER:.0f} ft]"
             f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
+            f"\nmode share: bus {self.m_bus:.0f}%, subway {self.m_subway:.0f}%,"
+            f" rail {self.m_rail:.0f}%, ferry {self.m_ferry:.0f}%"
+            f"\nservice = 1 − {self.freq_weight / 100:.2f} × (1 − min(departures per hour, 6) / 6)"
+            f"\ncloseness = 1 within {reach:.0f} ft, falling to 0 at {reach * FULL_PENALTY_MULTIPLE:.0f} ft"
         )
 
 
@@ -70,8 +82,8 @@ PRESETS = [
     {"name": "Roll-Shed Default 574 ft", "params": ScoreParams()},
     {"name": "Limited Mobility 820 ft", "params": ScoreParams(bus_radius_m=250)},
     {"name": "Able-Bodied 1,312 ft", "params": ScoreParams(bus_radius_m=400)},
-    {"name": "Ramp-Heavy 85/10/5", "params": ScoreParams(w_ramp=85, w_bus=10, w_subway=5)},
-    {"name": "Transit-Heavy 40/40/20", "params": ScoreParams(w_ramp=40, w_bus=40, w_subway=20)},
+    {"name": "Ramp-Heavy 85/15", "params": ScoreParams(w_ramp=85, w_bus=15)},
+    {"name": "Transit-Heavy 40/60", "params": ScoreParams(w_ramp=40, w_bus=60)},
 ]
 
 
@@ -95,6 +107,10 @@ class ScoringData:
         self.distances = {name: frame[column].to_numpy(float) for name, column in DISTANCE_COLUMNS.items()}
         self.stepfree_m = np.minimum.reduce([self.distances[k] for k in ("bus", "ada_subway", "rail", "ferry")])
         self.subway_m = self.distances["non_ada_subway"]
+        self.service = {
+            mode: [frame[f"{mode}_t{tier}_m"].to_numpy(float) for tier in range(len(SERVICE_TIERS))]
+            for mode in MODES
+        }
         self.lat = frame["lat"].to_numpy(float)
         self.lon = frame["lon"].to_numpy(float)
         self.midblock = (
@@ -110,13 +126,16 @@ class ScoringData:
         self.starts = np.concatenate([[0], np.cumsum(self.sizes)[:-1]]).astype(np.int64)
         self.avg_ramps = self._per_cell_mean(self.ramps)
         self.midblock_count = self.per_cell_count(self.midblock)
+        self.unrecorded_count = self.per_cell_count(self.ramps == 0)
 
     def cell_distances(self, index: int) -> dict | None:
         """[closest, farthest] meters to each kind of stop across the cell's intersections."""
         inside = self.cell == index
         if not inside.any():
             return None
-        return {k: [float(v[inside].min()), float(v[inside].max())] for k, v in self.distances.items()}
+        columns = dict(self.distances)
+        columns["frequent"] = np.minimum.reduce([self.service[mode][0] for mode in MODES])
+        return {k: [float(v[inside].min()), float(v[inside].max())] for k, v in columns.items()}
 
     def per_cell_count(self, flags: np.ndarray) -> np.ndarray:
         return np.bincount(self.cell[flags], minlength=len(self.cell_ids))
@@ -140,14 +159,32 @@ def default_data() -> ScoringData:
     return ScoringData.load()
 
 
-def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndarray, ...]:
+def transit_credit(params: ScoreParams, data: ScoringData) -> np.ndarray:
+    """Share (0-1) of the transit points each intersection earns from its best single option.
+
+    A farther stop with frequent service can beat a nearer, rarely served one.
+    """
+    reach = params.bus_radius_m
+    credit = np.zeros(len(data.cell))
+    for mode in MODES:
+        share = getattr(params, f"m_{mode}") / 100
+        if share <= 0:
+            continue
+        for (_, service), distance in zip(SERVICE_TIERS, data.service[mode]):
+            usable = share * (1 - params.freq_weight / 100 * (1 - service))
+            fade = (distance - reach) / (reach * (FULL_PENALTY_MULTIPLE - 1))
+            np.maximum(credit, usable * (1 - np.clip(fade, 0.0, 1.0)), out=credit)
+    return credit
+
+
+def score_intersections(params: ScoreParams, data: ScoringData, credit: np.ndarray | None = None) -> tuple[np.ndarray, ...]:
     """Per-intersection barrier (total, ramp, transit, subway): points lost, higher is worse."""
     wr, wb, ws = params.weights()
     target = float(params.target_ramps)
     expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
     ramp = wr * (1.0 - np.minimum(data.ramps, expected) / expected)
-    over = data.stepfree_m - params.bus_radius_m
-    transit = wb * np.clip(over / (params.bus_radius_m * (FULL_PENALTY_MULTIPLE - 1)), 0.0, 1.0)
+    credit = transit_credit(params, data) if credit is None else credit
+    transit = wb * (1.0 - credit)
     subway = ws * (data.subway_m <= params.subway_radius_m)
     return ramp + transit + subway, ramp, transit, subway
 
@@ -161,7 +198,8 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
     quarter of the cell's intersections score lower.
     """
     data = data or default_data()
-    score, ramp, transit, subway = score_intersections(params, data)
+    credit = transit_credit(params, data)
+    score, ramp, transit, subway = score_intersections(params, data, credit)
     parts = (ramp, transit, subway)
     n_cells = len(data.cell_ids)
     occ, starts, sizes = data.occupied, data.starts, data.sizes
@@ -210,7 +248,9 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
         "subway_pts": earned[2],
         "category": category,
         "midblock_count": data.midblock_count,
-        "no_transit_count": data.per_cell_count(data.stepfree_m > params.bus_radius_m),
+        "short_transit_count": data.per_cell_count(credit < 0.999),
+        "no_transit_count": data.per_cell_count(credit <= 0),
+        "unrecorded_count": data.unrecorded_count,
         "subway_near_count": data.per_cell_count(data.subway_m <= params.subway_radius_m),
     }
 

@@ -56,12 +56,17 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 class Params(BaseModel):
     w_ramp: float = Field(70, ge=0, le=100)
-    w_bus: float = Field(20, ge=0, le=100)
-    w_subway: float = Field(10, ge=0, le=100)
+    w_bus: float = Field(30, ge=0, le=100)
+    w_subway: float = Field(0, ge=0, le=100)
     target_ramps: int = Field(8, ge=1, le=16)
     bus_radius_m: float = Field(175, ge=100, le=400)
     subway_radius_m: float = Field(150, ge=50, le=400)
     agg_mode: Literal["mean", "max", "p75"] = "mean"
+    m_bus: float = Field(100, ge=0, le=100)
+    m_subway: float = Field(100, ge=0, le=100)
+    m_rail: float = Field(100, ge=0, le=100)
+    m_ferry: float = Field(25, ge=0, le=100)
+    freq_weight: float = Field(100, ge=0, le=100)
 
     def to_engine(self) -> ScoreParams:
         return ScoreParams(**{k: getattr(self, k) for k in Params.model_fields})

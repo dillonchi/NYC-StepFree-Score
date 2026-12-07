@@ -21,17 +21,23 @@ The first start downloads any missing raw files, builds the intersection feature
 
 Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
 
-Each intersection gets a step-free score from 0 (worst) to 100 (best), made of three weighted parts: ramps present against an expected count (8 by default, or 2 for a mid-block crossing), closeness to step-free transit (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and distance from any non-ADA or partly ADA subway station. The transit part earns full points within reach (574 ft by default) and falls evenly to zero at twice that distance. The app shows distances in feet and miles; the code and data files use meters. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+Each intersection gets a step-free score from 0 (worst) to 100 (best):
 
-Read the scores with two limits in mind:
+- **Curb ramps (70 points by default).** Ramps present against an expected count: 8, or 2 for a mid-block crossing.
+- **Step-free transit (30 points).** The best single option nearby, from a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing. An option is worth its mode share (ferry 25%, the others 100%) times its service level times how close it is. Service level is weekday departures from 7 am to 7 pm in the busier direction: every 10 minutes or better counts fully, every 20 minutes counts half. Closeness is full within reach (574 ft by default) and falls evenly to zero at twice that distance.
+- **Clear of non-ADA subway (0 points by default).** Optional: points for having no non-ADA or partly ADA station nearby. It is off because it also rewards areas with no subway at all.
 
-- Intersections are built from curb ramp records, so a corner with no record at all does not appear. A cell with no records shows as "No Curb Data".
+Every weight, mode share and the frequency effect can be set to zero in the left panel. The three main weights are rescaled to total 100. Scores roll up to H3 resolution-9 cells. The app shows distances in feet and miles; the code and data files use meters.
+
+Read the scores with these limits in mind:
+
+- Intersections come from curb ramp records, plus street crossings from the city's street centerline with no ramp record within 131 ft. Those score zero for ramps. Some may be gaps in the records and not missing ramps. A cell with neither shows as "No Curb Data".
 - Ramps within 92 ft of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
 - A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 164 ft. Some may be real intersections that lack ramps.
 
 The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-North and NYC Ferry routes in the colors published in each operator's schedule feed. Turning a layer on or off does not change scores. Zoom in to see stops, which turn into icons for each mode at close range. Blue means accessible, white with a blue ring partly accessible, and white with a slash not accessible. Bus stops are dark gray because the bus feeds do not publish accessibility.
 
-Accessibility for rail and ferry stops comes from the `wheelchair_boarding` field in their schedule feeds. The bus feeds have no such field, so every bus stop counts. Distances are straight lines, not walking routes.
+Accessibility for rail and ferry stops comes from the `wheelchair_boarding` field in their schedule feeds. The bus feeds have no such field, so every bus stop counts. Distances are straight lines, not walking routes. Service levels come from the schedule, so delays, elevator outages and weekend or night service are not counted.
 
 For the Staten Island Ferry, download [siferry-gtfs.zip](https://www.nyc.gov/html/dot/downloads/misc/siferry-gtfs.zip) in a browser, save it as `data/raw/gtfs/si_ferry.zip`, and run `./start.sh --rebuild`.
 
@@ -61,6 +67,7 @@ Navigating New York City with a physical disability, mobility aid, stroller, or 
 | Layer / Source                             | Agency / Origin  | SODA ID / Source URL                                                                                                 | Scope & Analytical Value                                                                                     |
 |:------------------------------------------ |:---------------- |:-------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------ |
 | **Pedestrian Ramp Locations**              | NYC DOT          | [`u7ws-2dus`](https://data.cityofnewyork.us/Transportation/Pedestrian-Ramp-Locations-Map-/u7ws-2dus)                 | Sidewalk corner curb cut inventory, conditions, and missing ramp quadrants.                                  |
+| **Street Centerline (CSCL)**               | NYC OTI          | [`inkn-q76z`](https://data.cityofnewyork.us/d/inkn-q76z)                                                             | Street segments used to find crossings that have no curb ramp record.                                        |
 | **Accessible Pedestrian Signals (APS)**    | NYC DOT          | [`umfn-twbz`](https://data.cityofnewyork.us/Transportation/Accessible-Pedestrian-Signal-Locations-Map-/umfn-twbz)    | Intersections with audible and vibrotactile street crossing indicators.                                      |
 | **Planimetric Elevation Points**           | NYC OTI          | [`szwg-xci6`](https://data.cityofnewyork.us/Transportation/NYC-Planimetric-Database-Elevation-Points/szwg-xci6)      | Spot elevation data used to derive street terrain slope percentages (`rise / run * 100`).                    |
 | **Subway Accessible Station Availability** | MTA / NYS        | [`thh2-syn7`](https://data.ny.gov/Transportation/MTA-Subway-Accessible-Station-Platform-Availabilit/thh2-syn7)       | Monthly elevator reliability, step-free access status, and station entry points.                             |

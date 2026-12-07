@@ -20,9 +20,12 @@ from sklearn.cluster import DBSCAN
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.pipeline.build_transit_layers import accessible_stops  # noqa: E402
+from src.pipeline.build_transit_layers import LAYERS, feed_paths, stops_of  # noqa: E402
+from src.pipeline.scoring_engine import MODES, SERVICE_TIERS  # noqa: E402
+from src.pipeline.service_frequency import departures_per_hour  # noqa: E402
 
 RAMPS_CSV = ROOT / "data/raw/pedestrian_ramps.csv"
+STREETS_CSV = ROOT / "data/raw/street_centerline.csv"
 BOROUGHS_GEOJSON = ROOT / "data/raw/nyc_boroughs.geojson"
 BUS_STOPS_GEOJSON = ROOT / "data/processed/mta_bus_stops.geojson"
 SUBWAY_GEOJSON = ROOT / "data/processed/mta_subway_accessibility.geojson"
@@ -33,6 +36,8 @@ WGS84_CRS = "EPSG:4326"
 NYC_METRIC_CRS = "EPSG:32618"
 CLUSTER_EPS_METERS = 28.0
 H3_RESOLUTION = 9
+# 90% of street crossings have a ramp within 14 m, so none within 40 m means no record.
+UNRECORDED_METERS = 40.0
 BOROUGH_NAMES = {1: "Manhattan", 2: "Bronx", 3: "Brooklyn", 4: "Queens", 5: "Staten Island"}
 
 
@@ -70,6 +75,89 @@ def cluster_intersections(ramps: gpd.GeoDataFrame) -> pd.DataFrame:
     )
 
 
+def _metric_xy(lon, lat) -> np.ndarray:
+    points = gpd.GeoSeries(gpd.points_from_xy(lon, lat), crs=WGS84_CRS).to_crs(NYC_METRIC_CRS)
+    return np.column_stack([points.x, points.y])
+
+
+def street_crossings(streets: pd.DataFrame) -> pd.DataFrame:
+    """Points where three or more street ends of at least two streets meet at the same level."""
+    ends = []
+    for geometry, name, borough, from_level, to_level in streets[
+        ["thegeom", "fullstreetname", "boroughcode", "fromlevelcode", "tolevelcode"]
+    ].itertuples(index=False):
+        points = [point.strip(" ()") for point in geometry[geometry.index("("):].split(",")]
+        for point, level in ((points[0], from_level), (points[-1], to_level)):
+            lon, lat = point.split()
+            ends.append((round(float(lon), 6), round(float(lat), 6), level, name, borough))
+    frame = pd.DataFrame(ends, columns=["lon", "lat", "level", "name", "borough"])
+    nodes = (
+        frame.groupby(["lon", "lat", "level"])
+        .agg(ends=("name", "size"), streets=("name", "nunique"), borough=("borough", "first"))
+        .reset_index()
+    )
+    return nodes[(nodes["ends"] >= 3) & (nodes["streets"] >= 2)].reset_index(drop=True)
+
+
+def unrecorded_intersections(nodes: pd.DataFrame, ramp_xy: np.ndarray) -> pd.DataFrame:
+    """Street crossings with no curb ramp record nearby, as intersections with zero ramps."""
+    columns = ["x", "y", "ramp_count", "corner_count", "borough"]
+    if nodes.empty:
+        return pd.DataFrame(columns=columns)
+    xy = _metric_xy(nodes["lon"], nodes["lat"])
+    frame = pd.DataFrame({
+        "label": DBSCAN(eps=CLUSTER_EPS_METERS, min_samples=1).fit(xy).labels_,
+        "x": xy[:, 0],
+        "y": xy[:, 1],
+        "gap": cKDTree(ramp_xy).query(xy)[0],
+        "borough": nodes["borough"].map(BOROUGH_NAMES).to_numpy(),
+    })
+    crossings = frame.groupby("label").agg(
+        x=("x", "mean"), y=("y", "mean"), gap=("gap", "min"), borough=("borough", "first")
+    )
+    missing = crossings[crossings["gap"] > UNRECORDED_METERS]
+    return missing.assign(ramp_count=0, corner_count=0)[columns].reset_index(drop=True)
+
+
+def transit_stops() -> dict[str, list[tuple[float, float, float]]]:
+    """Step-free stops per mode as (lon, lat, weekday departures per hour)."""
+    stops: dict[str, list] = {mode: [] for mode in MODES}
+
+    rates = departures_per_hour(feed_paths("bus"))
+    seen = {}
+    for station, lon, lat in stops_of("bus", accessible_only=False):  # feeds publish no bus ADA flag
+        seen[station] = (lon, lat, rates.get(station, 0.0))
+    stops["bus"] = list(seen.values())
+
+    rates = departures_per_hour(feed_paths("subway"))
+    subway = gpd.read_file(SUBWAY_GEOJSON)
+    full = subway[subway["ada"].astype(str).str.strip() == "1"]
+    stops["subway"] = [
+        (point.x, point.y, rates.get(station, 0.0))
+        for station, point in zip(full["gtfs_stop_id"], full.geometry)
+    ]
+
+    for mode, layers in [("rail", ["lirr", "metro_north"]), ("ferry", ["nyc_ferry", "si_ferry"])]:
+        for layer in layers:
+            paths = feed_paths(layer)
+            if not paths:
+                continue
+            rates = departures_per_hour(paths, route_type=LAYERS[layer].get("route_type"))
+            stops[mode] += [(lon, lat, rates.get(station, 0.0)) for station, lon, lat in stops_of(layer)]
+    return stops
+
+
+def add_service_distances(out: pd.DataFrame, xy: np.ndarray, stops: dict) -> None:
+    """For each mode and frequency tier, meters to the nearest stop served at least that often."""
+    for mode in MODES:
+        table = np.array(stops[mode], dtype=float).reshape(-1, 3)
+        for tier, (minimum, _) in enumerate(SERVICE_TIERS):
+            served = table[(table[:, 2] > 0) & (table[:, 2] >= minimum)]
+            out[f"{mode}_t{tier}_m"] = (
+                cKDTree(_metric_xy(served[:, 0], served[:, 1])).query(xy)[0] if len(served) else np.inf
+            )
+
+
 def _nearest_meters(xy: np.ndarray, points: gpd.GeoDataFrame) -> np.ndarray:
     if points.empty:
         raise ValueError("Transit layer is empty; re-run src/cleaning/clean_transit.py")
@@ -78,14 +166,21 @@ def _nearest_meters(xy: np.ndarray, points: gpd.GeoDataFrame) -> np.ndarray:
     return tree.query(xy)[0]
 
 
-def add_features(intersections: pd.DataFrame) -> pd.DataFrame:
+def add_features(intersections: pd.DataFrame, unrecorded: pd.DataFrame) -> pd.DataFrame:
+    # Measured between ramp clusters only, so adding unrecorded crossings leaves
+    # the mid-block rule unchanged.
+    ramp_xy = intersections[["x", "y"]].to_numpy()
+    intersections = intersections.assign(nearest_intersection_m=cKDTree(ramp_xy).query(ramp_xy, k=2)[0][:, 1])
+    intersections = pd.concat([intersections, unrecorded], ignore_index=True)
+    intersections["intersection_id"] = np.arange(len(intersections))
+    intersections["nearest_intersection_m"] = intersections["nearest_intersection_m"].fillna(np.inf)
+    intersections = intersections.astype({"ramp_count": int, "corner_count": int, "x": float, "y": float})
     xy = intersections[["x", "y"]].to_numpy()
     bus = gpd.read_file(BUS_STOPS_GEOJSON)
     subway = gpd.read_file(SUBWAY_GEOJSON)
     ada = subway["ada"].astype(str).str.strip()  # MTA: 0 = no, 1 = full, 2 = partial
 
     out = intersections.copy()
-    out["nearest_intersection_m"] = cKDTree(xy).query(xy, k=2)[0][:, 1]
     out["nearest_bus_m"] = _nearest_meters(xy, bus)
     out["nearest_non_ada_subway_m"] = _nearest_meters(xy, subway[ada != "1"])
     out["nearest_ada_subway_m"] = _nearest_meters(xy, subway[ada == "1"])
@@ -94,9 +189,11 @@ def add_features(intersections: pd.DataFrame) -> pd.DataFrame:
         ("nearest_accessible_rail_m", ["lirr", "metro_north"]),
         ("nearest_ferry_m", ["nyc_ferry", "si_ferry"]),
     ]:
-        points = [point for layer in layers for point in accessible_stops(layer)]
+        points = [(lon, lat) for layer in layers for _, lon, lat in stops_of(layer)]
         lon, lat = zip(*points) if points else ((), ())
         out[column] = _nearest_meters(xy, gpd.GeoDataFrame(geometry=gpd.points_from_xy(lon, lat), crs=WGS84_CRS))
+
+    add_service_distances(out, xy, transit_stops())
 
     wgs84 = gpd.GeoSeries(gpd.points_from_xy(out["x"], out["y"]), crs=NYC_METRIC_CRS).to_crs(WGS84_CRS)
     out["lat"], out["lon"] = wgs84.y.to_numpy(), wgs84.x.to_numpy()
@@ -127,8 +224,15 @@ def build_land_grid(intersections: pd.DataFrame) -> gpd.GeoDataFrame:
 def main() -> None:
     ramps = load_ramps()
     print(f"--> Loaded {len(ramps):,} pedestrian ramps.")
-    intersections = add_features(cluster_intersections(ramps))
-    print(f"--> Clustered into {len(intersections):,} intersections.")
+    clustered = cluster_intersections(ramps)
+    print(f"--> Clustered into {len(clustered):,} intersections.")
+    metric = ramps.to_crs(NYC_METRIC_CRS)
+    unrecorded = unrecorded_intersections(
+        street_crossings(pd.read_csv(STREETS_CSV)),
+        np.column_stack([metric.geometry.x, metric.geometry.y]),
+    )
+    print(f"--> Added {len(unrecorded):,} street crossings with no curb ramp record.")
+    intersections = add_features(clustered, unrecorded)
 
     grid = build_land_grid(intersections)
     empty = len(grid) - intersections["h3_index"].nunique()

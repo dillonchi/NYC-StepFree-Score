@@ -19,7 +19,10 @@ function distance(m) {
   return ft < 5280 / 2 ? `${Math.round(ft).toLocaleString("en-US")} ft` : `${(ft / 5280).toFixed(1)} mi`;
 }
 const state = {
-  params: { w_ramp: 70, w_bus: 20, w_subway: 10, target_ramps: 8, bus_radius_m: 175, subway_radius_m: 150, agg_mode: "mean" },
+  params: {
+    w_ramp: 70, w_bus: 30, w_subway: 0, target_ramps: 8, bus_radius_m: 175, subway_radius_m: 150, agg_mode: "mean",
+    m_bus: 100, m_subway: 100, m_rail: 100, m_ferry: 25, freq_weight: 100,
+  },
   config: null,
   result: null,
   layers: [],
@@ -300,6 +303,7 @@ function renderInspector() {
   $("i-count").textContent = cells.count[i];
   $("i-ramps").textContent = empty ? "–" : cells.avg_ramps[i].toFixed(1);
   $("i-midblock").textContent = cells.midblock_count[i];
+  $("i-unrecorded").textContent = cells.unrecorded_count[i];
   $("i-max").textContent = empty ? "–" : cells.worst_score[i].toFixed(1);
 
   const p = state.params;
@@ -308,7 +312,7 @@ function renderInspector() {
   const parts = [
     ["Curb ramps", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
     ["Step-free transit in reach", cells.transit_pts[i], (p.w_bus / total) * 100,
-      `${of(cells.no_transit_count[i])} more than ${distance(p.bus_radius_m)} from any bus stop, accessible station or ferry landing. Full penalty from ${distance(p.bus_radius_m * 2)}.`],
+      `${of(cells.short_transit_count[i])} short of full transit points; ${cells.no_transit_count[i]} with nothing that counts within ${distance(p.bus_radius_m * 2)}. Full points need a mode counted at 100%, within ${distance(p.bus_radius_m)}, every 10 minutes or better.`],
     ["Clear of non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
       `${of(cells.subway_near_count[i])} within ${distance(p.subway_radius_m)} of a non-ADA station`],
   ];
@@ -337,7 +341,8 @@ const DISTANCE_LABELS = {
   ada_subway: "Accessible subway",
   rail: "Accessible rail",
   ferry: "Ferry landing",
-  non_ada_subway: "Non-ADA subway (penalized)",
+  frequent: "Stop served every 10 min or better",
+  non_ada_subway: "Non-ADA subway",
 };
 const distanceCache = new Map(); // distances never change with the sliders
 
@@ -392,7 +397,7 @@ async function refreshDots() {
     data.points.forEach(([lat, lon, value, ramps, stepfree, subway, midblock]) => {
       const category = value > 75 ? 0 : value > 50 ? 1 : value > 25 ? 2 : 3; // 100 is best
       L.circleMarker([lat, lon], { radius: 5, fillColor: COLORS[category], fillOpacity: 1, color: "#fff", weight: 2 })
-        .bindTooltip(`Score ${value} · ${ramps} ramps${midblock ? " (mid-block)" : ""} · step-free transit ${distance(stepfree)} · non-ADA subway ${distance(subway)}`)
+        .bindTooltip(`Score ${value} · ${ramps ? `${ramps} ramps` : "no ramp record"}${midblock ? " (mid-block)" : ""} · step-free transit ${distance(stepfree)} · non-ADA subway ${distance(subway)}`)
         .addTo(dotLayer);
     });
     if (data.total > data.points.length) {

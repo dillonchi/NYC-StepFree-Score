@@ -202,6 +202,41 @@ def fetch_bus_stops(out_path: str = "data/raw/stops.txt"):
     print(f"--> Saved {len(stops):,} bus stops to {out_path}")
 
 
+CENTERLINE_URL = "https://data.cityofnewyork.us/api/views/inkn-q76z/rows.csv?accessType=DOWNLOAD"
+CENTERLINE_COLUMNS = ["thegeom", "fullstreetname", "boroughcode", "fromlevelcode", "tolevelcode"]
+MIN_EXPECTED_STREETS = 80_000  # about 96,000 walkable street segments
+
+
+def trim_street_centerline(source: str, out_path: str):
+    """Keep constructed streets that allow pedestrians (no highways, ramps, paths or tunnels)."""
+    total = 0
+    with open(source, "r", encoding="utf-8-sig", newline="") as src, \
+            open(out_path + ".new", "w", encoding="utf-8", newline="") as dst:
+        writer = csv.DictWriter(dst, fieldnames=CENTERLINE_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for row in csv.DictReader(src):
+            # The export uses display names such as "Borough Code".
+            row = {"".join(c for c in k.lower() if c.isalnum()): v for k, v in row.items()}
+            if row["rwtype"] == "1" and row["nonped"] != "V" and row["status"] == "2":
+                writer.writerow(row)
+                total += 1
+    if total < MIN_EXPECTED_STREETS:
+        os.remove(out_path + ".new")
+        raise RuntimeError(f"Street centerline export returned only {total:,} street segments")
+    os.replace(out_path + ".new", out_path)
+    print(f"--> Saved {total:,} street segments to {out_path}")
+
+
+def fetch_street_centerline(out_path: str = "data/raw/street_centerline.csv"):
+    tmp_path = out_path + ".download"
+    try:
+        _download_to_file(CENTERLINE_URL, tmp_path)
+        trim_street_centerline(tmp_path, out_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
 def fetch_missing():
     """Download only the raw inputs that are absent or empty."""
     def missing(path):
@@ -211,6 +246,8 @@ def fetch_missing():
         fetch_nyc_boroughs()
     if missing("data/raw/pedestrian_ramps.csv"):
         fetch_all_pedestrian_ramps()
+    if missing("data/raw/street_centerline.csv"):
+        fetch_street_centerline()
     if missing("data/raw/mta_subway_stations.json"):
         fetch_subway_stations()
     if missing("data/raw/stops.txt") and missing("data/raw/mta_bus_stops.json"):
