@@ -10,6 +10,14 @@ const ESRI = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+// The server works in meters; everything shown to people is in feet or miles.
+const FEET_PER_METER = 3.28084;
+const feet = (m) => Math.round(m * FEET_PER_METER);
+function distance(m) {
+  const ft = m * FEET_PER_METER;
+  return ft < 5280 / 2 ? `${Math.round(ft).toLocaleString("en-US")} ft` : `${(ft / 5280).toFixed(1)} mi`;
+}
 const state = {
   params: { w_ramp: 70, w_bus: 20, w_subway: 10, target_ramps: 8, bus_radius_m: 175, subway_radius_m: 150, agg_mode: "mean" },
   config: null,
@@ -66,12 +74,13 @@ function addBasemap(key) {
 /* ---------- Controls ---------- */
 function buildSliders() {
   document.querySelectorAll(".slider[data-key]").forEach((box) => {
-    const { key, label, min, max, step } = box.dataset;
+    const { key, label, min, max, step, unit } = box.dataset;
     box.innerHTML = `<label for="s-${key}"><span>${label}</span><output id="o-${key}"></output></label>
       <input type="range" id="s-${key}" min="${min}" max="${max}" step="${step}">`;
     $(`s-${key}`).addEventListener("input", (event) => {
       stopLoop();
-      state.params[key] = Number(event.target.value);
+      const value = Number(event.target.value);
+      state.params[key] = unit === "ft" ? value / FEET_PER_METER : value;
       syncControls();
       scheduleScore();
     });
@@ -83,9 +92,10 @@ function syncControls() {
   document.querySelectorAll(".slider[data-key]").forEach((box) => {
     const key = box.dataset.key;
     const input = $(`s-${key}`);
-    input.value = p[key];
-    input.style.setProperty("--fill", `${((p[key] - input.min) / (input.max - input.min)) * 100}%`);
-    $(`o-${key}`).textContent = p[key];
+    const shown = box.dataset.unit === "ft" ? feet(p[key]) : p[key];
+    input.value = shown;
+    input.style.setProperty("--fill", `${((shown - input.min) / (input.max - input.min)) * 100}%`);
+    $(`o-${key}`).textContent = shown;
   });
   const total = p.w_ramp + p.w_bus + p.w_subway;
   $("weight-note").textContent = total
@@ -93,7 +103,8 @@ function syncControls() {
     : "All weights are zero, so every scored cell is 0.";
   document.querySelectorAll("[data-agg]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.agg === p.agg_mode));
   const active = state.config?.presets.find((preset) =>
-    Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || p[k] === v));
+    // Distances set by a slider are whole feet, so allow a small difference in meters.
+    Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || Math.abs(p[k] - v) < 0.2));
   document.querySelectorAll("#presets .preset").forEach((b) => b.setAttribute("aria-pressed", b.textContent === active?.name));
 }
 
@@ -297,9 +308,9 @@ function renderInspector() {
   const parts = [
     ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
     ["No step-free transit in reach", cells.transit_pts[i], (p.w_bus / total) * 100,
-      `${of(cells.no_transit_count[i])} more than ${p.bus_radius_m} m from any bus stop, accessible station or ferry landing. Full penalty from ${p.bus_radius_m * 2} m.`],
+      `${of(cells.no_transit_count[i])} more than ${distance(p.bus_radius_m)} from any bus stop, accessible station or ferry landing. Full penalty from ${distance(p.bus_radius_m * 2)}.`],
     ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
-      `${of(cells.subway_near_count[i])} within ${p.subway_radius_m} m of a non-ADA station`],
+      `${of(cells.subway_near_count[i])} within ${distance(p.subway_radius_m)} of a non-ADA station`],
   ];
   $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight, detail]) => `
     <div class="bar">
@@ -330,10 +341,6 @@ const DISTANCE_LABELS = {
 };
 const distanceCache = new Map(); // distances never change with the sliders
 
-function meters(value) {
-  return value < 1000 ? `${Math.round(value)} m` : `${(value / 1000).toFixed(1)} km`;
-}
-
 async function showDistances(cell) {
   const list = $("i-distances");
   if (list.dataset.cell === cell) return;
@@ -346,7 +353,7 @@ async function showDistances(cell) {
     list.replaceChildren(...Object.entries(DISTANCE_LABELS).filter(() => distances).map(([key, label]) => {
       const row = document.createElement("div");
       const [near, far] = distances[key];
-      const range = meters(near) === meters(far) ? meters(near) : `${meters(near)} to ${meters(far)}`;
+      const range = distance(near) === distance(far) ? distance(near) : `${distance(near)} to ${distance(far)}`;
       const term = document.createElement("dt");
       const value = document.createElement("dd");
       term.textContent = label;
@@ -385,7 +392,7 @@ async function refreshDots() {
     data.points.forEach(([lat, lon, value, ramps, stepfree, subway, midblock]) => {
       const category = value < 25 ? 0 : value < 50 ? 1 : value < 75 ? 2 : 3;
       L.circleMarker([lat, lon], { radius: 5, fillColor: COLORS[category], fillOpacity: 1, color: "#fff", weight: 2 })
-        .bindTooltip(`Score ${value} · ${ramps} ramps${midblock ? " (mid-block)" : ""} · step-free transit ${stepfree} m · non-ADA subway ${subway} m`)
+        .bindTooltip(`Score ${value} · ${ramps} ramps${midblock ? " (mid-block)" : ""} · step-free transit ${distance(stepfree)} · non-ADA subway ${distance(subway)}`)
         .addTo(dotLayer);
     });
     if (data.total > data.points.length) {

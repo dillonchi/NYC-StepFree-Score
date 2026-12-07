@@ -16,6 +16,7 @@ SWEEP_REPORT = ROOT / "data/processed/sensitivity_sweep_results.json"
 CATEGORIES = ["Low Barrier", "Moderate Barrier", "High Barrier", "Severe Barrier", "No Curb Data"]
 CATEGORY_EDGES = [25.0, 50.0, 75.0]
 SEVERE, NO_DATA = 3, 4
+FEET_PER_METER = 3.28084  # distances are stored in meters and shown in feet
 
 # A 2-ramp, 2-corner cluster with no other cluster close by is treated as a mid-block
 # crossing: two ramps complete it. The distance keeps the two halves of a wide
@@ -54,20 +55,21 @@ class ScoreParams:
 
     def formula(self) -> str:
         wr, wb, ws = self.weights()
+        reach = self.bus_radius_m * FEET_PER_METER
         return (
             f"score = {wr:.1f} × (1 − min(ramps, expected) / expected)"
-            f" + {wb:.1f} × clamp((step-free distance − {self.bus_radius_m:.0f}) /"
-            f" {self.bus_radius_m * (FULL_PENALTY_MULTIPLE - 1):.0f}, 0, 1)"
-            f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m:.0f} m]"
+            f" + {wb:.1f} × clamp((step-free distance − {reach:.0f} ft) /"
+            f" {reach * (FULL_PENALTY_MULTIPLE - 1):.0f} ft, 0, 1)"
+            f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m * FEET_PER_METER:.0f} ft]"
             f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
         )
 
 
 PRESETS = [
-    {"name": "Manual Wheelchair 150m", "params": ScoreParams(bus_radius_m=150)},
-    {"name": "Roll-Shed Default 175m", "params": ScoreParams()},
-    {"name": "Limited Mobility 250m", "params": ScoreParams(bus_radius_m=250)},
-    {"name": "Able-Bodied 400m", "params": ScoreParams(bus_radius_m=400)},
+    {"name": "Manual Wheelchair 492 ft", "params": ScoreParams(bus_radius_m=150)},
+    {"name": "Roll-Shed Default 574 ft", "params": ScoreParams()},
+    {"name": "Limited Mobility 820 ft", "params": ScoreParams(bus_radius_m=250)},
+    {"name": "Able-Bodied 1,312 ft", "params": ScoreParams(bus_radius_m=400)},
     {"name": "Ramp-Heavy 85/10/5", "params": ScoreParams(w_ramp=85, w_bus=10, w_subway=5)},
     {"name": "Transit-Heavy 40/40/20", "params": ScoreParams(w_ramp=40, w_bus=40, w_subway=20)},
 ]

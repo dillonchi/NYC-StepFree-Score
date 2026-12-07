@@ -21,13 +21,13 @@ The first start downloads any missing raw files, builds the intersection feature
 
 Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
 
-Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), distance beyond reach of step-free transit (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and a non-ADA or partly ADA subway station nearby. All three are barrier points, so higher is worse. The transit part is zero within reach (175 m by default) and rises evenly to full at twice that distance. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), distance beyond reach of step-free transit (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and a non-ADA or partly ADA subway station nearby. All three are barrier points, so higher is worse. The transit part is zero within reach (574 ft by default) and rises evenly to full at twice that distance. The app shows distances in feet and miles; the code and data files use meters. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
 
 Read the scores with two limits in mind:
 
 - Intersections are built from curb ramp records, so a corner with no record at all does not appear. A cell with no records shows as "No Curb Data".
-- Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
-- A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 50 m. Some may be real intersections that lack ramps.
+- Ramps within 92 ft of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
+- A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 164 ft. Some may be real intersections that lack ramps.
 
 The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-North and NYC Ferry routes in the colors published in each operator's schedule feed. Turning a layer on or off does not change scores. Zoom in to see stops, which turn into icons for each mode at close range. Blue means accessible, white with a blue ring partly accessible, and white with a slash not accessible. Bus stops are dark gray because the bus feeds do not publish accessibility.
 
