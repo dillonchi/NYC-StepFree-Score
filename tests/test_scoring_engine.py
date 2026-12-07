@@ -189,6 +189,14 @@ class ScoringTest(unittest.TestCase):
         zero = {k: 0 for k in ["w_ramp", "w_bus", "w_subway", "m_bus", "m_subway", "m_rail", "m_ferry", "freq_weight"]}
         self.assertEqual(score_intersections_and_aggregate(ScoreParams(**zero), toy_data())["score"][0], 100.0)
 
+    def test_thresholds_can_be_zero(self):
+        data = toy_data()
+        no_reach = score_intersections_and_aggregate(ScoreParams(**SPLIT, bus_radius_m=0, subway_radius_m=0), data)
+        self.assertEqual(no_reach["transit_pts"][0], 0.0)
+        self.assertEqual(no_reach["subway_pts"][0], 10.0)
+        none_expected = score_intersections_and_aggregate(ScoreParams(**SPLIT, target_ramps=0), data)
+        self.assertEqual(none_expected["ramp_pts"][0], 70.0)
+
     def test_sweep_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "sweep.json"

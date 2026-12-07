@@ -172,7 +172,8 @@ def transit_credit(params: ScoreParams, data: ScoringData) -> np.ndarray:
             continue
         for (_, service), distance in zip(SERVICE_TIERS, data.service[mode]):
             usable = share * (1 - params.freq_weight / 100 * (1 - service))
-            fade = (distance - reach) / (reach * (FULL_PENALTY_MULTIPLE - 1))
+            # A reach of 0 leaves no fade band; the floor only avoids dividing by zero.
+            fade = (distance - reach) / max(reach * (FULL_PENALTY_MULTIPLE - 1), 1e-9)
             np.maximum(credit, usable * (1 - np.clip(fade, 0.0, 1.0)), out=credit)
     return credit
 
@@ -182,7 +183,9 @@ def score_intersections(params: ScoreParams, data: ScoringData, credit: np.ndarr
     wr, wb, ws = params.weights()
     target = float(params.target_ramps)
     expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
-    ramp = wr * (1.0 - np.minimum(data.ramps, expected) / expected)
+    # Expecting 0 ramps means none can be missing.
+    present = np.divide(np.minimum(data.ramps, expected), expected, out=np.ones_like(expected), where=expected > 0)
+    ramp = wr * (1.0 - present)
     credit = transit_credit(params, data) if credit is None else credit
     transit = wb * (1.0 - credit)
     subway = ws * (data.subway_m <= params.subway_radius_m)
