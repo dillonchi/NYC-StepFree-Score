@@ -33,6 +33,10 @@ The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-
 
 For the Staten Island Ferry, download [siferry-gtfs.zip](https://www.nyc.gov/html/dot/downloads/misc/siferry-gtfs.zip) in a browser, save it as `data/raw/gtfs/si_ferry.zip`, and run `./start.sh --rebuild`.
 
+**Saved settings.** Save the current sliders as a named profile, or make them the startup settings. Both are stored in `data/user/settings.json` on the machine running the app, so every browser using that server sees them. Git ignores the file, so profiles are not shared with other copies of the project.
+
+**Cell names.** Each cell has a three-word name such as `maple-otter-lantern`, shown in the diagnostics panel and accepted in the search box. The names come from this project's own word list and are unrelated to what3words.
+
 Tests: `.venv/bin/python -m unittest discover -s tests`
 
 ---

@@ -9,6 +9,7 @@ __pycache__/
 # Data (re-downloadable)
 data/raw/*
 data/processed/*
+data/user/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 

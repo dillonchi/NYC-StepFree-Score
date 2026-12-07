@@ -16,6 +16,13 @@
 
   <main>
     <aside class="panel controls" aria-label="Scoring controls">
+      <section>
+        <form id="find-form" class="field">
+          <input id="find" type="text" placeholder="Cell name or H3 ID" aria-label="Find a cell by name or H3 ID" autocomplete="off">
+          <button type="submit" class="btn btn--tertiary">Go</button>
+        </form>
+      </section>
+
       <section class="tiles" aria-label="Citywide summary">
         <div class="tile"><span>Citywide mean</span><strong id="sum-mean">–</strong></div>
         <div class="tile"><span>Severe cells</span><strong id="sum-severe">–</strong></div>
@@ -28,6 +35,12 @@
         <div id="presets" class="presets"></div>
         <button id="loop" class="btn btn--primary" aria-pressed="false">Play loop</button>
         <button id="sweep" class="btn btn--tertiary">Run full sensitivity sweep</button>
+        <form id="profile-form" class="field">
+          <input id="profile-name" type="text" maxlength="80" placeholder="New profile name" aria-label="New profile name" autocomplete="off">
+          <button type="submit" class="btn btn--tertiary">Save</button>
+        </form>
+        <button id="save-default" class="btn btn--tertiary">Use current settings at startup</button>
+        <button id="clear-default" class="link">Restore factory startup settings</button>
       </section>
 
       <section>
@@ -78,6 +91,7 @@
           <h2>Cell diagnostics</h2>
           <button class="close" id="inspector-close" aria-label="Close diagnostics">×</button>
         </div>
+        <h3 class="cell-name" id="i-name"></h3>
         <code id="i-h3"></code>
         <p class="helper" id="i-borough"></p>
         <div class="score-row"><strong id="i-score"></strong><span class="tag" id="i-tag"></span></div>

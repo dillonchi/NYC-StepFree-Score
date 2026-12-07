@@ -14,7 +14,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from src.app import settings_store
 from src.pipeline.build_transit_layers import OUT as TRANSIT_DIR
+from src.pipeline.cell_names import name_for
 from src.pipeline.scoring_engine import (
     CATEGORIES,
     LAND_GRID_GEOJSON,
@@ -40,6 +42,7 @@ state: dict = {}
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     state["data"] = ScoringData.load()
+    state["names"] = [name_for(cell) for cell in state["data"].cell_ids]
     yield
     state.clear()
 
@@ -76,6 +79,29 @@ class Profile(BaseModel):
     params: Params
 
 
+def saved_settings() -> dict:
+    """Stored settings, with any entry that no longer validates left out."""
+    stored = settings_store.load()
+    profiles, default = [], None
+    for entry in stored["profiles"]:
+        try:
+            profiles.append(Profile(**entry))
+        except (ValueError, TypeError):
+            continue
+    try:
+        if stored["default"] is not None:
+            default = Params(**stored["default"])
+    except (ValueError, TypeError):
+        pass
+    return {"default": default, "profiles": profiles}
+
+
+def all_profiles() -> list[dict]:
+    built_in = [{"name": p["name"], "params": Params(**vars(p["params"])), "custom": False} for p in PRESETS]
+    custom = [{"name": p.name, "params": p.params, "custom": True} for p in saved_settings()["profiles"]]
+    return built_in + custom
+
+
 class SweepRequest(BaseModel):
     profiles: list[Profile] | None = Field(None, max_length=50)
     agg_mode: Literal["mean", "max", "p75"] = "mean"
@@ -95,13 +121,44 @@ def health():
 @app.get("/api/config")
 def config():
     key = os.getenv("CARTO_API_KEY", "").strip().strip("\"'")
+    default = saved_settings()["default"]
     return {
         "carto_key": None if key in PLACEHOLDER_KEYS else key,
         "categories": CATEGORIES,
-        "presets": [
-            {"name": p["name"], "params": Params(**vars(p["params"])).model_dump()} for p in PRESETS
-        ],
+        "presets": all_profiles(),
+        "default": default,
+        "names": state["names"],  # same order as /api/grid
     }
+
+
+# PUT and DELETE always trigger a browser preflight, so other websites cannot call these.
+@app.put("/api/settings/default")
+def save_default(params: Params):
+    settings_store.set_default(params.model_dump())
+    return {"default": params}
+
+
+@app.delete("/api/settings/default")
+def clear_default():
+    settings_store.set_default(None)
+    return {"default": None}
+
+
+@app.put("/api/profiles")
+def save_profile(profile: Profile):
+    name = profile.name.strip()
+    if not name:
+        raise HTTPException(422, "Give the profile a name")
+    if name.lower() in {p["name"].lower() for p in PRESETS}:
+        raise HTTPException(409, "That name belongs to a built-in profile")
+    settings_store.put_profile(name, profile.params.model_dump())
+    return {"presets": all_profiles()}
+
+
+@app.delete("/api/profiles")
+def remove_profile(name: str):
+    settings_store.delete_profile(name)
+    return {"presets": all_profiles()}
 
 
 @app.get("/api/grid")
@@ -168,9 +225,8 @@ def intersections(req: DotsRequest):
 
 @app.post("/api/sweep")
 def sweep(req: SweepRequest):
-    profiles = None
-    if req.profiles:
-        profiles = [{"name": p.name, "params": p.params.to_engine()} for p in req.profiles]
+    chosen = [{"name": p.name, "params": p.params} for p in req.profiles] if req.profiles else all_profiles()
+    profiles = [{"name": p["name"], "params": p["params"].to_engine()} for p in chosen]
     started = time.perf_counter()
     report = run_sensitivity_loop(profiles, state["data"], agg_mode=req.agg_mode)
     report["compute_ms"] = round((time.perf_counter() - started) * 1000, 2)

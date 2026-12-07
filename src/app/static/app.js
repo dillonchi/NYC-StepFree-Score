@@ -32,13 +32,16 @@ function setStatus(text, isError = false) {
   $("status").classList.toggle("error", isError);
 }
 
-async function api(path, body) {
-  const response = await fetch(path, body && {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+async function api(path, body, method = body ? "POST" : "GET") {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
   });
-  if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    throw new Error(typeof detail === "string" ? detail : `${path} returned ${response.status}`);
+  }
   return response.json();
 }
 
@@ -91,7 +94,7 @@ function syncControls() {
   document.querySelectorAll("[data-agg]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.agg === p.agg_mode));
   const active = state.config?.presets.find((preset) =>
     Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || p[k] === v));
-  document.querySelectorAll("#presets button").forEach((b) => b.setAttribute("aria-pressed", b.textContent === active?.name));
+  document.querySelectorAll("#presets .preset").forEach((b) => b.setAttribute("aria-pressed", b.textContent === active?.name));
 }
 
 function applyPreset(preset) {
@@ -170,6 +173,90 @@ function paint() {
   state.layers.forEach((layer, index) => layer.setStyle(cellStyle(index)));
 }
 
+/* ---------- Find a cell ---------- */
+function cellIndex(query) {
+  const wanted = query.trim().toLowerCase().replace(/[\s.]+/g, "-");
+  const byName = state.config.names.indexOf(wanted);
+  return byName >= 0 ? byName : state.layers.findIndex((l) => l.feature.properties.h3_index === wanted);
+}
+
+function goTo(index) {
+  map.setView(state.layers[index].getBounds().getCenter(), 15);
+  select(index);
+}
+
+function findCell(event) {
+  event.preventDefault();
+  const index = cellIndex($("find").value);
+  if (index < 0) return setStatus("No cell on this map matches that name or ID.", true);
+  setStatus(`Showing ${state.config.names[index]}`);
+  goTo(index);
+}
+
+/* ---------- Saved settings and profiles ---------- */
+function renderPresets() {
+  $("presets").replaceChildren(...state.config.presets.map((preset, index) => {
+    const line = document.createElement("div");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset";
+    button.textContent = preset.name;
+    button.addEventListener("click", () => {
+      stopLoop();
+      state.loopIndex = index + 1;
+      applyPreset(preset);
+    });
+    line.append(button);
+    if (preset.custom) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "close";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Delete profile ${preset.name}`);
+      remove.addEventListener("click", () => {
+        if (!window.confirm(`Delete the profile "${preset.name}"?`)) return;
+        changeProfiles(api(`/api/profiles?name=${encodeURIComponent(preset.name)}`, null, "DELETE"), "Profile deleted");
+      });
+      line.append(remove);
+    }
+    return line;
+  }));
+  syncControls();
+}
+
+async function changeProfiles(request, message) {
+  try {
+    state.config.presets = (await request).presets;
+    renderPresets();
+    setStatus(message);
+    return true;
+  } catch (error) {
+    setStatus(error.message, true);
+    return false;
+  }
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  stopLoop();
+  const name = $("profile-name").value.trim();
+  if (!name) return setStatus("Type a name for the profile first.", true);
+  const exists = state.config.presets.some((p) => p.custom && p.name === name);
+  if (exists && !window.confirm(`Replace the saved profile "${name}"?`)) return;
+  if (await changeProfiles(api("/api/profiles", { name, params: state.params }, "PUT"), `Saved profile ${name}`)) {
+    $("profile-name").value = "";
+  }
+}
+
+async function saveDefault(keep) {
+  try {
+    await api("/api/settings/default", keep ? state.params : null, keep ? "PUT" : "DELETE");
+    setStatus(keep ? "These settings will load at startup." : "Factory settings will load at startup.");
+  } catch (error) {
+    setStatus(error.message, true);
+  }
+}
+
 /* ---------- Inspector ---------- */
 function select(index) {
   const previous = state.selected;
@@ -192,6 +279,7 @@ function renderInspector() {
   const empty = cells.count[i] === 0;
   const category = cells.category[i];
 
+  $("i-name").textContent = state.config.names[i];
   $("i-h3").textContent = props.h3_index;
   $("i-borough").textContent = props.borough;
   $("i-score").textContent = empty ? "–" : cells.score[i].toFixed(1);
@@ -388,12 +476,12 @@ function showFlips(iteration) {
   $("flips-title").textContent = `Largest changes: ${iteration.name}`;
   const rows = iteration.top_flipped_cells.map((cell) => {
     const link = document.createElement("button");
-    link.textContent = cell.h3_index;
+    const index = cellIndex(cell.h3_index);
+    link.textContent = state.config.names[index];
+    link.title = cell.h3_index;
     link.addEventListener("click", () => {
       $("sweep-dialog").close();
-      const index = state.layers.findIndex((l) => l.feature.properties.h3_index === cell.h3_index);
-      map.setView(state.layers[index].getBounds().getCenter(), 15);
-      select(index);
+      goTo(index);
     });
     return row([link, cell.borough, cell.from, cell.to, `${cell.delta > 0 ? "+" : ""}${cell.delta}`]);
   });
@@ -445,16 +533,12 @@ async function init() {
     },
   }).addTo(map);
 
-  config.presets.forEach((preset, index) => {
-    const button = document.createElement("button");
-    button.textContent = preset.name;
-    button.addEventListener("click", () => {
-      stopLoop();
-      state.loopIndex = index + 1;
-      applyPreset(preset);
-    });
-    $("presets").append(button);
-  });
+  if (config.default) state.params = { ...config.default };
+  renderPresets();
+  $("find-form").addEventListener("submit", findCell);
+  $("profile-form").addEventListener("submit", saveProfile);
+  $("save-default").addEventListener("click", () => saveDefault(true));
+  $("clear-default").addEventListener("click", () => saveDefault(false));
 
   $("legend").innerHTML = config.categories.map((name, i) => {
     const range = ["0–25", "25–50", "50–75", "75–100"][i];
