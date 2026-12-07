@@ -127,6 +127,7 @@ dl div { display: flex; justify-content: space-between; padding: 8px 0; border-b
 dt { color: var(--text-secondary); }
 .bar { margin-bottom: 12px; }
 .bar p { display: flex; justify-content: space-between; font-size: 12px; line-height: 16px; margin-bottom: 4px; }
+.bar p.helper { margin: 4px 0 0; }
 .bar div { height: 8px; background: var(--border-subtle); }
 .bar i { display: block; height: 100%; background: var(--interactive); }
 

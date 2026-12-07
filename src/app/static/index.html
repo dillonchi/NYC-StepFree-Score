@@ -33,7 +33,7 @@
       <section>
         <h2>Weights</h2>
         <div class="slider" data-key="w_ramp" data-label="Curb ramp scarcity" data-min="0" data-max="100" data-step="1"></div>
-        <div class="slider" data-key="w_bus" data-label="No bus stop in reach" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_bus" data-label="Beyond bus reach" data-min="0" data-max="100" data-step="1"></div>
         <div class="slider" data-key="w_subway" data-label="Near non-ADA subway" data-min="0" data-max="100" data-step="1"></div>
         <p class="helper" id="weight-note"></p>
       </section>
@@ -75,6 +75,7 @@
         <dl>
           <div><dt>Intersections</dt><dd id="i-count"></dd></div>
           <div><dt>Avg ramps each</dt><dd id="i-ramps"></dd></div>
+          <div><dt>Mid-block crossings</dt><dd id="i-midblock"></dd></div>
           <div><dt>Worst intersection</dt><dd id="i-max"></dd></div>
         </dl>
         <div id="i-bars"></div>

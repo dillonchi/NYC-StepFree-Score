@@ -21,12 +21,13 @@ The first start downloads any missing raw files, builds the intersection feature
 
 Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
 
-Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count, no bus stop within reach, and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), no bus stop within reach, and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
 
 Read the scores with two limits in mind:
 
 - Intersections are built from curb ramp records, so a corner with no record at all does not appear. A cell with no records shows as "No Curb Data".
-- Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster, and mid-block ramps can form a small one.
+- Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
+- A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 50 m. Some may be real intersections that lack ramps.
 
 Tests: `.venv/bin/python -m unittest discover -s tests`
 

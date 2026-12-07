@@ -144,6 +144,7 @@ def intersections(req: DotsRequest):
                 int(data.ramps[i]),
                 round(float(data.bus_m[i])),
                 round(float(data.subway_m[i])),
+                int(data.midblock[i]),
             ]
             for i in shown
         ],

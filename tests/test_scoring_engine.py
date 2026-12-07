@@ -21,6 +21,8 @@ def toy_data() -> ScoringData:
     frame = pd.DataFrame({
         "h3_index": ["A", "A", "A"],
         "ramp_count": [8, 4, 2],
+        "corner_count": [4, 4, 4],
+        "nearest_intersection_m": [90.0, 90.0, 90.0],
         "nearest_bus_m": [50.0, 200.0, 500.0],
         "nearest_non_ada_subway_m": [1000.0, 1000.0, 100.0],
         "lat": [40.7, 40.7, 40.7],
@@ -59,6 +61,29 @@ class ScoringTest(unittest.TestCase):
     def test_radius_changes_bus_points(self):
         result = score_intersections_and_aggregate(ScoreParams(bus_radius_m=400), toy_data())
         self.assertAlmostEqual(result["bus_pts"][0], 20 / 3, places=6)
+
+    def test_isolated_two_corner_crossing_expects_two_ramps(self):
+        frame = pd.DataFrame({
+            "h3_index": ["A", "B", "C", "D"],
+            "ramp_count": [2, 2, 2, 4],
+            "corner_count": [2, 2, 1, 2],
+            "nearest_intersection_m": [80.0, 35.0, 80.0, 80.0],  # B has a close neighbour
+            "nearest_bus_m": [50.0] * 4,
+            "nearest_non_ada_subway_m": [1000.0] * 4,
+            "lat": [40.7] * 4,
+            "lon": [-74.0] * 4,
+        })
+        data = ScoringData(frame, list("ABCD"), ["Queens"] * 4)
+        result = score_intersections_and_aggregate(ScoreParams(), data)
+        np.testing.assert_allclose(result["ramp_pts"], [0.0, 52.5, 52.5, 35.0])
+        self.assertEqual(result["midblock_count"].tolist(), [1, 0, 0, 0])
+        one = score_intersections_and_aggregate(ScoreParams(target_ramps=1), data)
+        self.assertEqual(one["ramp_pts"][0], 0.0)
+
+    def test_counts_intersections_behind_each_penalty(self):
+        result = score_intersections_and_aggregate(ScoreParams(), toy_data())
+        self.assertEqual(result["bus_far_count"].tolist(), [2, 0])
+        self.assertEqual(result["subway_near_count"].tolist(), [1, 0])
 
     def test_sweep_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:

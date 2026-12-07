@@ -198,19 +198,24 @@ function renderInspector() {
   $("i-tag").style.color = category === 0 ? "#161616" : "#ffffff";
   $("i-count").textContent = cells.count[i];
   $("i-ramps").textContent = empty ? "–" : cells.avg_ramps[i].toFixed(1);
+  $("i-midblock").textContent = cells.midblock_count[i];
   $("i-max").textContent = empty ? "–" : cells.max_score[i].toFixed(1);
 
   const p = state.params;
   const total = p.w_ramp + p.w_bus + p.w_subway || 1;
+  const of = (n) => `${n} of ${cells.count[i]} intersection${cells.count[i] === 1 ? "" : "s"}`;
   const parts = [
-    ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100],
-    ["No bus stop in reach", cells.bus_pts[i], (p.w_bus / total) * 100],
-    ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100],
+    ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
+    ["Beyond bus reach", cells.bus_pts[i], (p.w_bus / total) * 100,
+      `${of(cells.bus_far_count[i])} more than ${p.bus_radius_m} m from a bus stop`],
+    ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
+      `${of(cells.subway_near_count[i])} within ${p.subway_radius_m} m of a non-ADA station`],
   ];
-  $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight]) => `
+  $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight, detail]) => `
     <div class="bar">
       <p><span>${label}</span><span>${points.toFixed(1)} of ${weight.toFixed(1)}</span></p>
       <div role="img" aria-label="${label}: ${points.toFixed(1)} of ${weight.toFixed(1)} points"><i style="width:${weight ? (points / weight) * 100 : 0}%"></i></div>
+      ${detail ? `<p class="helper">${detail}</p>` : ""}
     </div>`).join("");
 
   const how = {
@@ -245,10 +250,10 @@ async function refreshDots() {
     dotLayer.clearLayers();
     if (!map.hasLayer(dotLayer)) dotLayer.addTo(map);
     paint();
-    data.points.forEach(([lat, lon, value, ramps, bus, subway]) => {
+    data.points.forEach(([lat, lon, value, ramps, bus, subway, midblock]) => {
       const category = value < 25 ? 0 : value < 50 ? 1 : value < 75 ? 2 : 3;
       L.circleMarker([lat, lon], { radius: 5, fillColor: COLORS[category], fillOpacity: 1, color: "#fff", weight: 2 })
-        .bindTooltip(`Score ${value} · ${ramps} ramps · bus ${bus} m · non-ADA subway ${subway} m`)
+        .bindTooltip(`Score ${value} · ${ramps} ramps${midblock ? " (mid-block)" : ""} · bus ${bus} m · non-ADA subway ${subway} m`)
         .addTo(dotLayer);
     });
     if (data.total > data.points.length) {

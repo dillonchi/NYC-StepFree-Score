@@ -17,6 +17,12 @@ CATEGORIES = ["Low Barrier", "Moderate Barrier", "High Barrier", "Severe Barrier
 CATEGORY_EDGES = [25.0, 50.0, 75.0]
 SEVERE, NO_DATA = 3, 4
 
+# A 2-ramp, 2-corner cluster with no other cluster close by is treated as a mid-block
+# crossing: two ramps complete it. The distance keeps the two halves of a wide
+# intersection from qualifying.
+MIDBLOCK_RAMPS = 2
+MIDBLOCK_ISOLATION_M = 50.0
+
 
 @dataclass(frozen=True)
 class ScoreParams:
@@ -37,9 +43,10 @@ class ScoreParams:
     def formula(self) -> str:
         wr, wb, ws = self.weights()
         return (
-            f"score = {wr:.1f} × (1 − min(ramps, {self.target_ramps}) / {self.target_ramps})"
+            f"score = {wr:.1f} × (1 − min(ramps, expected) / expected)"
             f" + {wb:.1f} × [nearest bus > {self.bus_radius_m:.0f} m]"
             f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m:.0f} m]"
+            f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
         )
 
 
@@ -73,6 +80,11 @@ class ScoringData:
         self.subway_m = frame["nearest_non_ada_subway_m"].to_numpy(float)
         self.lat = frame["lat"].to_numpy(float)
         self.lon = frame["lon"].to_numpy(float)
+        self.midblock = (
+            (self.ramps == MIDBLOCK_RAMPS)
+            & (frame["corner_count"].to_numpy() == 2)
+            & (frame["nearest_intersection_m"].to_numpy(float) >= MIDBLOCK_ISOLATION_M)
+        )
 
         n_cells = len(self.cell_ids)
         self.count = np.bincount(self.cell, minlength=n_cells)
@@ -80,6 +92,10 @@ class ScoringData:
         self.sizes = self.count[self.occupied]
         self.starts = np.concatenate([[0], np.cumsum(self.sizes)[:-1]]).astype(np.int64)
         self.avg_ramps = self._per_cell_mean(self.ramps)
+        self.midblock_count = self.per_cell_count(self.midblock)
+
+    def per_cell_count(self, flags: np.ndarray) -> np.ndarray:
+        return np.bincount(self.cell[flags], minlength=len(self.cell_ids))
 
     def _per_cell_mean(self, values: np.ndarray) -> np.ndarray:
         totals = np.bincount(self.cell, weights=values, minlength=len(self.cell_ids))
@@ -104,7 +120,8 @@ def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndar
     """Per-intersection (score, ramp points, bus points, subway points)."""
     wr, wb, ws = params.weights()
     target = float(params.target_ramps)
-    ramp = wr * (1.0 - np.minimum(data.ramps, target) / target)
+    expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
+    ramp = wr * (1.0 - np.minimum(data.ramps, expected) / expected)
     bus = wb * (data.bus_m > params.bus_radius_m)
     subway = ws * (data.subway_m <= params.subway_radius_m)
     return ramp + bus + subway, ramp, bus, subway
@@ -162,6 +179,9 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
         "bus_pts": cell_parts[1],
         "subway_pts": cell_parts[2],
         "category": category,
+        "midblock_count": data.midblock_count,
+        "bus_far_count": data.per_cell_count(data.bus_m > params.bus_radius_m),
+        "subway_near_count": data.per_cell_count(data.subway_m <= params.subway_radius_m),
     }
 
 

@@ -80,6 +80,7 @@ def add_features(intersections: pd.DataFrame) -> pd.DataFrame:
     ada = subway["ada"].astype(str).str.strip()  # MTA: 0 = no, 1 = full, 2 = partial
 
     out = intersections.copy()
+    out["nearest_intersection_m"] = cKDTree(xy).query(xy, k=2)[0][:, 1]
     out["nearest_bus_m"] = _nearest_meters(xy, bus)
     out["nearest_non_ada_subway_m"] = _nearest_meters(xy, subway[ada != "1"])
     out["nearest_ada_subway_m"] = _nearest_meters(xy, subway[ada == "1"])
