@@ -89,6 +89,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .check { display: flex; gap: 8px; align-items: center; cursor: pointer; margin-bottom: 4px; }
 .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--text-primary); }
 
+.station-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 8px 24px; font-size: 12px; color: var(--text-secondary); }
+.station-key span { display: flex; align-items: center; gap: 4px; }
+.station-key i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
+
 .map-wrap { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 #map { position: absolute; inset: 0; font: inherit; }
 .leaflet-container { font-family: "IBM Plex Sans", sans-serif; }

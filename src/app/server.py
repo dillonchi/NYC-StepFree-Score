@@ -7,13 +7,14 @@ from typing import Literal
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from src.pipeline.build_transit_layers import OUT as TRANSIT_DIR
 from src.pipeline.scoring_engine import (
     CATEGORIES,
     LAND_GRID_GEOJSON,
@@ -28,6 +29,7 @@ from src.pipeline.scoring_engine import (
 )
 
 STATIC = Path(__file__).parent / "static"
+TransitLayer = Literal["subway", "bus", "lirr", "metro_north", "nyc_ferry", "si_ferry"]
 PLACEHOLDER_KEYS = {"", "PASTE_KEY_HERE", "YOUR_ACTUAL_KEY", "your_carto_basemaps_key_here"}
 MAX_DOTS = 6000
 
@@ -105,6 +107,19 @@ def config():
 @app.get("/api/grid")
 def grid():
     return FileResponse(LAND_GRID_GEOJSON, media_type="application/geo+json")
+
+
+@app.get("/api/transit")
+def transit_layers():
+    return {"available": sorted(p.stem for p in TRANSIT_DIR.glob("*.geojson"))}
+
+
+@app.get("/api/transit/{layer}")
+def transit_layer(layer: TransitLayer):
+    path = TRANSIT_DIR / f"{layer}.geojson"
+    if not path.exists():
+        raise HTTPException(404, "Layer not built; run src/pipeline/build_transit_layers.py")
+    return FileResponse(path, media_type="application/geo+json")
 
 
 @app.post("/api/score")

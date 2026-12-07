@@ -266,6 +266,113 @@ async function refreshDots() {
   }
 }
 
+/* ---------- Transit layers (display only) ---------- */
+// stopZoom: closest zoom-out level at which stops are drawn.
+const TRANSIT = [
+  { id: "subway", label: "Subway and SIR", stopZoom: 12 },
+  { id: "bus", label: "Bus", stopZoom: 15 },
+  { id: "lirr", label: "LIRR", stopZoom: 11 },
+  { id: "metro_north", label: "Metro-North", stopZoom: 11 },
+  { id: "nyc_ferry", label: "NYC Ferry", stopZoom: 10 },
+  { id: "si_ferry", label: "Staten Island Ferry", stopZoom: 10 },
+];
+const ADA = {
+  1: { label: "Accessible", fillColor: "#0f62fe", color: "#ffffff" },
+  2: { label: "Partly accessible", fillColor: "#ffffff", color: "#0f62fe" },
+  0: { label: "Not accessible", fillColor: "#ffffff", color: "#161616" },
+};
+const transit = {};
+
+function text(content) {
+  const span = document.createElement("span");
+  span.textContent = content; // feed text is never treated as HTML
+  return span;
+}
+
+function buildTransitLayer(geojson) {
+  const casing = L.layerGroup();
+  const lines = L.layerGroup();
+  const stops = [];
+  geojson.features.forEach((feature) => {
+    const p = feature.properties;
+    if (p.kind === "route") {
+      const path = feature.geometry.coordinates.map((part) => part.map(([lon, lat]) => [lat, lon]));
+      L.polyline(path, { color: "#ffffff", weight: 5, opacity: 0.9, interactive: false }).addTo(casing);
+      L.polyline(path, { color: p.color, weight: 2.5, opacity: 1, interactive: false }).addTo(lines);
+    } else {
+      const [lon, lat] = feature.geometry.coordinates;
+      const style = p.ada !== undefined ? ADA[p.ada] : { fillColor: p.color, color: "#ffffff" };
+      const label = p.ada !== undefined ? `${p.name} (${p.routes}) · ${style.label}` : p.name;
+      const marker = L.circleMarker([lat, lon], {
+        radius: 5, weight: 2, fillOpacity: 1, fillColor: style.fillColor, color: style.color,
+      }).bindTooltip(text(label));
+      stops.push(marker);
+    }
+  });
+  return { group: L.layerGroup([casing, lines]), stops, shownStops: L.layerGroup() };
+}
+
+// Only draw stops that are on screen: there are over 13,000 bus stops.
+function refreshStops() {
+  const bounds = map.getBounds().pad(0.1);
+  TRANSIT.forEach(({ id, stopZoom }) => {
+    const layer = transit[id];
+    if (!layer?.on) return;
+    layer.shownStops.clearLayers();
+    if (map.getZoom() < stopZoom) return;
+    layer.stops.forEach((marker) => bounds.contains(marker.getLatLng()) && layer.shownStops.addLayer(marker));
+    layer.shownStops.eachLayer((marker) => marker.bringToFront());
+  });
+}
+
+async function toggleTransit(id, on) {
+  try {
+    if (!transit[id]) transit[id] = buildTransitLayer(await api(`/api/transit/${id}`));
+    const layer = transit[id];
+    layer.on = $(`t-${id}`).checked; // the box may have changed while loading
+    if (layer.on) {
+      layer.group.addTo(map);
+      layer.shownStops.addTo(map);
+      refreshStops();
+    } else {
+      map.removeLayer(layer.group);
+      map.removeLayer(layer.shownStops);
+    }
+  } catch (error) {
+    $(`t-${id}`).checked = false;
+    setStatus(`Could not load layer: ${error.message}`, true);
+  }
+}
+
+async function buildTransitControls() {
+  const { available } = await api("/api/transit");
+  TRANSIT.forEach(({ id, label }) => {
+    const row = document.createElement("label");
+    row.className = "check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.id = `t-${id}`;
+    box.disabled = !available.includes(id);
+    box.addEventListener("change", () => toggleTransit(id, box.checked));
+    row.append(box, text(box.disabled ? `${label} (no data)` : label));
+    $("transit").append(row);
+    if (id === "subway") {
+      const key = document.createElement("div");
+      key.className = "station-key";
+      Object.values(ADA).forEach((style) => {
+        const item = text(style.label);
+        const dot = document.createElement("i");
+        dot.style.background = style.fillColor;
+        dot.style.borderColor = style.color === "#ffffff" ? style.fillColor : style.color;
+        item.prepend(dot);
+        key.append(item);
+      });
+      $("transit").append(key);
+    }
+  });
+  map.on("moveend", refreshStops);
+}
+
 /* ---------- Sensitivity sweep ---------- */
 function row(values) {
   const tr = document.createElement("tr");
@@ -379,6 +486,7 @@ async function init() {
 
   syncControls();
   await score();
+  await buildTransitControls();
 }
 
 init().catch((error) => setStatus(`Could not start: ${error.message}`, true));

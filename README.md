@@ -29,6 +29,10 @@ Read the scores with two limits in mind:
 - Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
 - A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 50 m. Some may be real intersections that lack ramps.
 
+The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-North and NYC Ferry routes in the colors published in each operator's schedule feed. These layers are for viewing and do not change scores. Subway stations show their accessibility status. Zoom in to see stops.
+
+For the Staten Island Ferry, download [siferry-gtfs.zip](https://www.nyc.gov/html/dot/downloads/misc/siferry-gtfs.zip) in a browser, save it as `data/raw/gtfs/si_ferry.zip`, and run `./start.sh --rebuild`.
+
 Tests: `.venv/bin/python -m unittest discover -s tests`
 
 ---

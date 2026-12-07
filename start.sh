@@ -57,6 +57,12 @@ if [ "$REBUILD" -eq 1 ] \
   "$PY" src/pipeline/precompute_intersections.py
 fi
 
+# Map overlays only, so a failed download never stops the app.
+if [ "$REBUILD" -eq 1 ] || [ ! -s data/processed/transit_layers/subway.geojson ]; then
+  echo "--> Building transit layers"
+  "$PY" src/pipeline/build_transit_layers.py || echo "[Warning] Transit layers unavailable"
+fi
+
 "$PY" -m uvicorn src.app.server:app --host "$HOST" --port "$PORT" &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT INT TERM HUP
