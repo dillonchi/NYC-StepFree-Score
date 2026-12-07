@@ -100,7 +100,7 @@ function syncControls() {
   const total = p.w_ramp + p.w_bus + p.w_subway;
   $("weight-note").textContent = total
     ? `Scaled to 100: ${[p.w_ramp, p.w_bus, p.w_subway].map((w) => Math.round((w / total) * 100)).join(" / ")}`
-    : "All weights are zero, so every scored cell is 0.";
+    : "All weights are zero, so every scored cell is 100.";
   document.querySelectorAll("[data-agg]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.agg === p.agg_mode));
   const active = state.config?.presets.find((preset) =>
     // Distances set by a slider are whole feet, so allow a small difference in meters.
@@ -300,21 +300,21 @@ function renderInspector() {
   $("i-count").textContent = cells.count[i];
   $("i-ramps").textContent = empty ? "–" : cells.avg_ramps[i].toFixed(1);
   $("i-midblock").textContent = cells.midblock_count[i];
-  $("i-max").textContent = empty ? "–" : cells.max_score[i].toFixed(1);
+  $("i-max").textContent = empty ? "–" : cells.worst_score[i].toFixed(1);
 
   const p = state.params;
   const total = p.w_ramp + p.w_bus + p.w_subway || 1;
   const of = (n) => `${n} of ${cells.count[i]} intersection${cells.count[i] === 1 ? "" : "s"}`;
   const parts = [
-    ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
-    ["No step-free transit in reach", cells.transit_pts[i], (p.w_bus / total) * 100,
+    ["Curb ramps", cells.ramp_pts[i], (p.w_ramp / total) * 100, ""],
+    ["Step-free transit in reach", cells.transit_pts[i], (p.w_bus / total) * 100,
       `${of(cells.no_transit_count[i])} more than ${distance(p.bus_radius_m)} from any bus stop, accessible station or ferry landing. Full penalty from ${distance(p.bus_radius_m * 2)}.`],
-    ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
+    ["Clear of non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100,
       `${of(cells.subway_near_count[i])} within ${distance(p.subway_radius_m)} of a non-ADA station`],
   ];
   $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight, detail]) => `
     <div class="bar">
-      <p><span>${label}</span><span>${points ? `+${points.toFixed(1)} of ${weight.toFixed(1)}` : "no penalty"}</span></p>
+      <p><span>${label}</span><span>${points.toFixed(1)} of ${weight.toFixed(1)}</span></p>
       <div role="img" aria-label="${label}: ${points.toFixed(1)} of ${weight.toFixed(1)} points"><i style="width:${weight ? (points / weight) * 100 : 0}%"></i></div>
       ${detail ? `<p class="helper">${detail}</p>` : ""}
     </div>`).join("");
@@ -324,8 +324,8 @@ function renderInspector() {
 
   const how = {
     mean: "Cell = mean of its intersection scores.",
-    max: "Cell = its worst intersection.",
-    p75: "Cell = 75th percentile of its intersection scores.",
+    max: "Cell = its worst (lowest-scoring) intersection.",
+    p75: "Cell = lower quartile: 25th percentile of its intersection scores.",
   }[p.agg_mode];
   $("i-formula").textContent = empty
     ? "No curb ramp records in this cell, so it is not scored."
@@ -390,7 +390,7 @@ async function refreshDots() {
     if (!map.hasLayer(dotLayer)) dotLayer.addTo(map);
     paint();
     data.points.forEach(([lat, lon, value, ramps, stepfree, subway, midblock]) => {
-      const category = value < 25 ? 0 : value < 50 ? 1 : value < 75 ? 2 : 3;
+      const category = value > 75 ? 0 : value > 50 ? 1 : value > 25 ? 2 : 3; // 100 is best
       L.circleMarker([lat, lon], { radius: 5, fillColor: COLORS[category], fillOpacity: 1, color: "#fff", weight: 2 })
         .bindTooltip(`Score ${value} · ${ramps} ramps${midblock ? " (mid-block)" : ""} · step-free transit ${distance(stepfree)} · non-ADA subway ${distance(subway)}`)
         .addTo(dotLayer);
@@ -633,7 +633,7 @@ async function init() {
   $("clear-default").addEventListener("click", () => saveDefault(false));
 
   $("legend").innerHTML = config.categories.map((name, i) => {
-    const range = ["0–25", "25–50", "50–75", "75–100"][i];
+    const range = ["75–100", "50–75", "25–50", "0–25"][i];
     return `<div><i style="background:${COLORS[i]};opacity:${i === NO_DATA ? 0.4 : 1}"></i>${name}${range ? ` (${range})` : ""}</div>`;
   }).join("");
 

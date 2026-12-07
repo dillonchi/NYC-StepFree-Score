@@ -1,7 +1,8 @@
 """Export the default-weight H3 grid for the Folium notebooks.
 
 The live app scores in memory (scoring_engine.py); this writes the same numbers to
-GeoJSON under the column names the notebooks already read.
+GeoJSON under the column names the notebooks already read. Those columns keep the
+notebooks' "higher is worse" direction, the reverse of the app's score.
 """
 import sys
 from pathlib import Path
@@ -31,11 +32,12 @@ def aggregate_intersections_to_h3() -> gpd.GeoDataFrame:
     grid["intersection_count"] = result["count"]
     grid["ramp_count"] = np.bincount(data.cell, weights=data.ramps, minlength=len(grid)).astype(int)
     grid["avg_ramps_per_intersection"] = result["avg_ramps"].round(1)
-    grid["base_ramp_barrier"] = result["ramp_pts"].round(1)
-    grid["bus_gap_penalty"] = result["transit_pts"].round(1)
-    grid["subway_desert_penalty"] = result["subway_pts"].round(1)
-    grid["inaccessibility_score"] = result["score"].round(1)
-    grid["max_intersection_score"] = result["max_score"].round(1)
+    w_ramp, w_transit, w_subway = ScoreParams().weights()
+    grid["base_ramp_barrier"] = (w_ramp - result["ramp_pts"]).round(1)
+    grid["bus_gap_penalty"] = (w_transit - result["transit_pts"]).round(1)
+    grid["subway_desert_penalty"] = (w_subway - result["subway_pts"]).round(1)
+    grid["inaccessibility_score"] = (100 - result["score"]).round(1)
+    grid["max_intersection_score"] = (100 - result["worst_score"]).round(1)
     grid["access_category"] = [CATEGORIES[c] for c in result["category"]]
     # Notebooks colour by score, so leave empty cells out of their export.
     return grid[grid["intersection_count"] > 0].reset_index(drop=True)

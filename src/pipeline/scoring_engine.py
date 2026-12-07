@@ -57,10 +57,10 @@ class ScoreParams:
         wr, wb, ws = self.weights()
         reach = self.bus_radius_m * FEET_PER_METER
         return (
-            f"score = {wr:.1f} × (1 − min(ramps, expected) / expected)"
-            f" + {wb:.1f} × clamp((step-free distance − {reach:.0f} ft) /"
-            f" {reach * (FULL_PENALTY_MULTIPLE - 1):.0f} ft, 0, 1)"
-            f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m * FEET_PER_METER:.0f} ft]"
+            f"score = {wr:.1f} × min(ramps, expected) / expected"
+            f" + {wb:.1f} × (1 − clamp((step-free distance − {reach:.0f} ft) /"
+            f" {reach * (FULL_PENALTY_MULTIPLE - 1):.0f} ft, 0, 1))"
+            f" + {ws:.1f} × [non-ADA subway farther than {self.subway_radius_m * FEET_PER_METER:.0f} ft]"
             f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
         )
 
@@ -141,7 +141,7 @@ def default_data() -> ScoringData:
 
 
 def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndarray, ...]:
-    """Per-intersection (score, ramp points, transit points, subway points)."""
+    """Per-intersection barrier (total, ramp, transit, subway): points lost, higher is worse."""
     wr, wb, ws = params.weights()
     target = float(params.target_ramps)
     expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
@@ -155,9 +155,10 @@ def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndar
 def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | None = None) -> dict:
     """Score every intersection, then roll up to H3 cells.
 
-    Returns arrays aligned with data.cell_ids. The three point arrays always add up to
-    "score": for "max" they come from the worst intersection, for "p75" they are
-    interpolated between the two intersections that bracket the percentile.
+    Returns arrays aligned with data.cell_ids. Scores run 0 (worst) to 100 (best) and the
+    three point arrays are the points earned, adding up to "score". For "max" they come
+    from the worst intersection; "p75" is the 75th percentile of barrier, so only a
+    quarter of the cell's intersections score lower.
     """
     data = data or default_data()
     score, ramp, transit, subway = score_intersections(params, data)
@@ -190,19 +191,23 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
             values[occ] = part[low] + (part[high] - part[low]) * frac
             cell_parts.append(values)
 
-    cell_score = cell_parts[0] + cell_parts[1] + cell_parts[2]
-    # Round before binning so a displayed 50.0 is never labelled "Moderate".
-    category = np.searchsorted(CATEGORY_EDGES, np.round(cell_score, 1), side="right")
+    barrier = cell_parts[0] + cell_parts[1] + cell_parts[2]
+    # Round before binning so the category always agrees with the displayed score.
+    category = np.searchsorted(CATEGORY_EDGES, np.round(barrier, 1), side="right")
     category[data.count == 0] = NO_DATA
 
+    # Everything above ranks by barrier; flip to "100 is best" only for what is returned.
+    scored = data.count > 0
+    earned = [np.where(scored, weight - lost, 0.0) for weight, lost in zip(params.weights(), cell_parts)]
+
     return {
-        "score": cell_score,
-        "max_score": max_score,
+        "score": np.where(scored, 100.0 - barrier, 0.0),
+        "worst_score": np.where(scored, 100.0 - max_score, 0.0),
         "count": data.count,
         "avg_ramps": data.avg_ramps,
-        "ramp_pts": cell_parts[0],
-        "transit_pts": cell_parts[1],
-        "subway_pts": cell_parts[2],
+        "ramp_pts": earned[0],
+        "transit_pts": earned[1],
+        "subway_pts": earned[2],
         "category": category,
         "midblock_count": data.midblock_count,
         "no_transit_count": data.per_cell_count(data.stepfree_m > params.bus_radius_m),

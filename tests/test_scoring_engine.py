@@ -36,15 +36,16 @@ def toy_data() -> ScoringData:
 
 
 class ScoringTest(unittest.TestCase):
-    # Default scores: 0, 70*0.5 + 20/7 (200 m is 25 m past a 175 m reach), 70*0.75 + 20 + 10 = 82.5
+    # 100 is best. The three intersections lose 0, 70*0.5 + 20/7 (200 m is 25 m past a
+    # 175 m reach) and 70*0.75 + 20 + 10 = 82.5 points.
     def test_mean_max_and_p75(self):
         data = toy_data()
-        for mode, expected in [("mean", 40.119), ("max", 82.5), ("p75", 60.179)]:
+        for mode, expected in [("mean", 59.881), ("max", 17.5), ("p75", 39.821)]:
             result = score_intersections_and_aggregate(ScoreParams(agg_mode=mode), data)
             self.assertAlmostEqual(result["score"][0], expected, places=2, msg=mode)
             parts = result["ramp_pts"][0] + result["transit_pts"][0] + result["subway_pts"][0]
             self.assertAlmostEqual(parts, result["score"][0], places=6, msg=mode)
-            self.assertEqual(result["max_score"][0], 82.5)
+            self.assertEqual(result["worst_score"][0], 17.5)
 
     def test_empty_cell_is_no_curb_data(self):
         result = score_intersections_and_aggregate(ScoreParams(), toy_data())
@@ -58,13 +59,22 @@ class ScoringTest(unittest.TestCase):
         base = score_intersections_and_aggregate(ScoreParams(), data)
         np.testing.assert_allclose(small["score"], base["score"])
 
-    def test_all_zero_weights_score_zero(self):
+    def test_all_zero_weights_take_nothing_away(self):
         result = score_intersections_and_aggregate(ScoreParams(w_ramp=0, w_bus=0, w_subway=0), toy_data())
-        self.assertEqual(result["score"][0], 0.0)
+        self.assertEqual(result["score"][0], 100.0)
+
+    def test_best_cell_scores_100_and_is_low_barrier(self):
+        data = toy_data()
+        data.ramps = np.full_like(data.ramps, 8)
+        data.stepfree_m = np.full_like(data.stepfree_m, 10.0)
+        data.subway_m = np.full_like(data.subway_m, 5000.0)
+        result = score_intersections_and_aggregate(ScoreParams(), data)
+        self.assertEqual(result["score"][0], 100.0)
+        self.assertEqual(CATEGORIES[result["category"][0]], "Low Barrier")
 
     def test_radius_changes_bus_points(self):
         result = score_intersections_and_aggregate(ScoreParams(bus_radius_m=400), toy_data())
-        self.assertAlmostEqual(result["transit_pts"][0], 20 * 0.25 / 3, places=6)
+        self.assertAlmostEqual(result["transit_pts"][0], 20 - 20 * 0.25 / 3, places=6)
 
     def test_transit_penalty_grows_from_reach_to_twice_reach(self):
         data = toy_data()
@@ -98,7 +108,7 @@ class ScoringTest(unittest.TestCase):
             data = ScoringData(data_frame, ["A"], ["Queens"])
             result = score_intersections_and_aggregate(ScoreParams(), data)
             self.assertEqual(result["no_transit_count"].tolist(), [1], msg=column)
-            self.assertAlmostEqual(result["transit_pts"][0], 20 / 3, places=6, msg=column)
+            self.assertAlmostEqual(result["transit_pts"][0], 20 - 20 / 3, places=6, msg=column)
 
     def test_isolated_two_corner_crossing_expects_two_ramps(self):
         frame = pd.DataFrame({
@@ -116,10 +126,10 @@ class ScoringTest(unittest.TestCase):
         })
         data = ScoringData(frame, list("ABCD"), ["Queens"] * 4)
         result = score_intersections_and_aggregate(ScoreParams(), data)
-        np.testing.assert_allclose(result["ramp_pts"], [0.0, 52.5, 52.5, 35.0])
+        np.testing.assert_allclose(result["ramp_pts"], [70.0, 17.5, 17.5, 35.0])
         self.assertEqual(result["midblock_count"].tolist(), [1, 0, 0, 0])
         one = score_intersections_and_aggregate(ScoreParams(target_ramps=1), data)
-        self.assertEqual(one["ramp_pts"][0], 0.0)
+        self.assertEqual(one["ramp_pts"][0], 70.0)
 
     def test_counts_intersections_behind_each_penalty(self):
         result = score_intersections_and_aggregate(ScoreParams(), toy_data())

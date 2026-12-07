@@ -24,7 +24,7 @@
       </section>
 
       <section class="tiles" aria-label="Citywide summary">
-        <div class="tile"><span>Citywide mean</span><strong id="sum-mean">–</strong></div>
+        <div class="tile"><span>City score (100 best)</span><strong id="sum-mean">–</strong></div>
         <div class="tile"><span>Severe cells</span><strong id="sum-severe">–</strong></div>
         <div class="tile"><span>Intersections</span><strong id="sum-intersections">–</strong></div>
         <div class="tile"><span>Recalculation</span><strong id="sum-ms">–</strong></div>
@@ -45,9 +45,9 @@
 
       <section>
         <h2>Weights</h2>
-        <div class="slider" data-key="w_ramp" data-label="Curb ramp scarcity" data-min="0" data-max="100" data-step="1"></div>
-        <div class="slider" data-key="w_bus" data-label="No step-free transit in reach" data-min="0" data-max="100" data-step="1"></div>
-        <div class="slider" data-key="w_subway" data-label="Near non-ADA subway" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_ramp" data-label="Curb ramps" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_bus" data-label="Step-free transit in reach" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_subway" data-label="Clear of non-ADA subway" data-min="0" data-max="100" data-step="1"></div>
         <p class="helper" id="weight-note"></p>
       </section>
 
@@ -62,8 +62,8 @@
         <h2 id="agg-label">Cell aggregation</h2>
         <div class="switcher" role="group" aria-labelledby="agg-label">
           <button data-agg="mean" aria-pressed="true">Mean</button>
-          <button data-agg="max" aria-pressed="false">Max bottleneck</button>
-          <button data-agg="p75" aria-pressed="false">P75</button>
+          <button data-agg="max" aria-pressed="false">Worst bottleneck</button>
+          <button data-agg="p75" aria-pressed="false">Lower quartile</button>
         </div>
         <div class="slider">
           <label for="opacity"><span>Hex opacity</span><output id="opacity-value"></output></label>
@@ -101,7 +101,7 @@
           <div><dt>Mid-block crossings</dt><dd id="i-midblock"></dd></div>
           <div><dt>Worst intersection</dt><dd id="i-max"></dd></div>
         </dl>
-        <h3 id="i-bars-title">Barrier points added (higher is worse)</h3>
+        <h3 id="i-bars-title">Points earned (100 is best)</h3>
         <div id="i-bars"></div>
         <h3>Nearest from this cell (straight line)</h3>
         <dl id="i-distances"></dl>
@@ -119,7 +119,7 @@
     <p class="helper" id="sweep-note"></p>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Profile</th><th>Citywide mean</th><th>Severe cells</th><th>Cells that changed category</th></tr></thead>
+        <thead><tr><th>Profile</th><th>City score</th><th>Severe cells</th><th>Cells that changed category</th></tr></thead>
         <tbody id="sweep-rows"></tbody>
       </table>
     </div>
