@@ -98,9 +98,18 @@ main { flex: 1; display: flex; min-height: 0; }
 .check { display: flex; gap: 8px; align-items: center; cursor: pointer; margin-bottom: 4px; }
 .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--text-primary); }
 
-.station-key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 0 8px 24px; font-size: 12px; color: var(--text-secondary); }
-.station-key span { display: flex; align-items: center; gap: 4px; }
-.station-key i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid; }
+.badge {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; position: relative;
+  width: 22px; height: 22px; border: 2px solid; border-radius: 50%; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.badge svg { width: 14px; height: 14px; }
+.badge--bus { width: 18px; height: 18px; border-width: 1.5px; border-radius: 4px; }
+.badge--bus svg { width: 12px; height: 12px; }
+.badge--rail, .badge--ferry { border-radius: 7px; }
+.badge--slash::after { content: ""; position: absolute; width: 22px; height: 2px; background: #161616; transform: rotate(-45deg); }
+.legend #stop-key { display: block; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.legend #stop-key[hidden] { display: none; }
+.legend #stop-key div { line-height: 26px; }
 
 .map-wrap { position: relative; flex: 1; min-width: 0; overflow: hidden; }
 #map { position: absolute; inset: 0; font: inherit; }

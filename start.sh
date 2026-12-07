@@ -58,7 +58,8 @@ if [ "$REBUILD" -eq 1 ] \
 fi
 
 # Map overlays only, so a failed download never stops the app.
-if [ "$REBUILD" -eq 1 ] || [ ! -s data/processed/transit_layers/subway.geojson ]; then
+if [ "$REBUILD" -eq 1 ] || [ ! -s data/processed/transit_layers/subway.geojson ] \
+   || ! grep -q '"ada"' data/processed/transit_layers/lirr.geojson 2>/dev/null; then
   echo "--> Building transit layers"
   "$PY" src/pipeline/build_transit_layers.py || echo "[Warning] Transit layers unavailable"
 fi

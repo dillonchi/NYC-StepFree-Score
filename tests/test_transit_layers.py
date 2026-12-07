@@ -13,7 +13,7 @@ FEED = {
         "s1,40.70,-74.00,1\ns1,40.72,-74.00,10\ns1,40.71,-74.00,2\n"
         "s2,40.60,-74.05,1\ns2,40.65,-74.02,2\n"
     ),
-    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon\n1,Main St,40.70,-74.00\n",
+    "stops.txt": "stop_id,stop_name,stop_lat,stop_lon,wheelchair_boarding\n1,Main St,40.70,-74.00,1\n2,Side St,40.71,-74.00,2\n3,Old St,40.72,-74.00,\n",
 }
 
 
@@ -33,6 +33,10 @@ class TransitLayerTest(unittest.TestCase):
         self.assertEqual(lines["Harbor Line"]["properties"]["color"], "#123456")
         lats = [lat for part in lines["B1"]["geometry"]["coordinates"] for _, lat in part]
         self.assertTrue(lats == sorted(lats) or lats == sorted(lats, reverse=True))
+
+    def test_stops_carry_accessibility_when_the_feed_states_it(self):
+        ada = {f["properties"]["name"]: f["properties"].get("ada") for f in self.build() if f["properties"]["kind"] == "stop"}
+        self.assertEqual(ada, {"Main St": "1", "Side St": "0", "Old St": None})
 
     def test_stops_included_unless_turned_off(self):
         stops = [f for f in self.build() if f["properties"]["kind"] == "stop"]

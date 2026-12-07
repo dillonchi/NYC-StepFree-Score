@@ -355,21 +355,42 @@ async function refreshDots() {
 }
 
 /* ---------- Transit layers (display only) ---------- */
-// stopZoom: closest zoom-out level at which stops are drawn.
+// stopZoom: furthest-out zoom at which stops are drawn; plain dots until iconZoom.
 const TRANSIT = [
-  { id: "subway", label: "Subway and SIR", stopZoom: 12 },
-  { id: "bus", label: "Bus", stopZoom: 15 },
-  { id: "lirr", label: "LIRR", stopZoom: 11 },
-  { id: "metro_north", label: "Metro-North", stopZoom: 11 },
-  { id: "nyc_ferry", label: "NYC Ferry", stopZoom: 10 },
-  { id: "si_ferry", label: "Staten Island Ferry", stopZoom: 10 },
+  { id: "subway", label: "Subway and SIR", icon: "subway", stopZoom: 12 },
+  { id: "bus", label: "Bus", icon: "bus", stopZoom: 15 },
+  { id: "lirr", label: "LIRR", icon: "rail", stopZoom: 11 },
+  { id: "metro_north", label: "Metro-North", icon: "rail", stopZoom: 11 },
+  { id: "nyc_ferry", label: "NYC Ferry", icon: "ferry", stopZoom: 10 },
+  { id: "si_ferry", label: "Staten Island Ferry", icon: "ferry", stopZoom: 10 },
 ];
-const ADA = {
-  1: { label: "Accessible", fillColor: "#0f62fe", color: "#ffffff" },
-  2: { label: "Partly accessible", fillColor: "#ffffff", color: "#0f62fe" },
-  0: { label: "Not accessible", fillColor: "#ffffff", color: "#161616" },
+const ICON_ZOOM = { subway: 14, rail: 14, ferry: 14, bus: 16 }; // bus stops are far denser
+
+// One color rule for every mode: the icon says what it is, the fill says whether it is accessible.
+const ACCESS = {
+  1: { label: "Accessible", fill: "#0f62fe", ink: "#ffffff", ring: "#ffffff" },
+  2: { label: "Partly accessible", fill: "#ffffff", ink: "#0f62fe", ring: "#0f62fe" },
+  0: { label: "Not accessible", fill: "#ffffff", ink: "#161616", ring: "#161616", slash: true },
+  bus: { label: "Bus stop (access not published)", fill: "#393939", ink: "#ffffff", ring: "#ffffff" },
+};
+
+// Original 16 x 16 glyphs, drawn in the current text color.
+const GLYPHS = {
+  subway: '<path d="M4 5a4 4 0 0 1 8 0v6H4z M5.5 5.5v2.5h5V5.5z" fill-rule="evenodd"/><path d="M5 12l-1.5 2.5h1.8L6.8 12z M11 12l1.5 2.5h-1.8L9.2 12z"/>',
+  rail: '<path d="M3.5 3.5L5 2h6l1.5 1.5V11h-9z M5 4.5V7h2.5V4.5z M8.5 4.5V7H11V4.5z" fill-rule="evenodd"/><path d="M2 12.5h12V14H2z"/>',
+  bus: '<path d="M3 3.5Q3 2 4.5 2h7Q13 2 13 3.5V12H3z M4.5 4v3.5h7V4z" fill-rule="evenodd"/><path d="M4 12h2v2H4z M10 12h2v2h-2z"/>',
+  ferry: '<path d="M7 2h2v2h3v4l2 .8L12 12H4L2 8.8 4 8V4h3z M5.5 5.5v2L8 6.6l2.5.9v-2z" fill-rule="evenodd"/><path d="M2 13q1.5 1.5 3 0 1.5 1.5 3 0 1.5 1.5 3 0 1.5 1.5 3 0v1.3q-1.5 1.5-3 0-1.5 1.5-3 0-1.5 1.5-3 0-1.5 1.5-3 0z"/>',
 };
 const transit = {};
+
+function badge(glyph, access) {
+  const el = document.createElement("span");
+  el.className = `badge badge--${glyph}`;
+  el.style.cssText = `background:${access.fill};color:${access.ink};border-color:${access.ring}`;
+  el.innerHTML = `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${GLYPHS[glyph]}</svg>`;
+  if (access.slash) el.classList.add("badge--slash");
+  return el;
+}
 
 function text(content) {
   const span = document.createElement("span");
@@ -377,7 +398,7 @@ function text(content) {
   return span;
 }
 
-function buildTransitLayer(geojson) {
+function buildTransitLayer(geojson, glyph) {
   const casing = L.layerGroup();
   const lines = L.layerGroup();
   const stops = [];
@@ -389,15 +410,31 @@ function buildTransitLayer(geojson) {
       L.polyline(path, { color: p.color, weight: 2.5, opacity: 1, interactive: false }).addTo(lines);
     } else {
       const [lon, lat] = feature.geometry.coordinates;
-      const style = p.ada !== undefined ? ADA[p.ada] : { fillColor: p.color, color: "#ffffff" };
-      const label = p.ada !== undefined ? `${p.name} (${p.routes}) · ${style.label}` : p.name;
-      const marker = L.circleMarker([lat, lon], {
-        radius: 5, weight: 2, fillOpacity: 1, fillColor: style.fillColor, color: style.color,
-      }).bindTooltip(text(label));
-      stops.push(marker);
+      const access = ACCESS[p.ada] || ACCESS.bus;
+      const mode = glyph === "bus" ? "" : ` · ${p.ada === undefined ? "Accessibility not published" : access.label}`;
+      const label = `${p.name}${p.routes ? ` (${p.routes})` : ""}${mode}`;
+      stops.push({ latlng: L.latLng(lat, lon), glyph, access, label });
     }
   });
   return { group: L.layerGroup([casing, lines]), stops, shownStops: L.layerGroup() };
+}
+
+function stopMarker(stop, detailed) {
+  const key = detailed ? "icon" : "dot";
+  if (!stop[key]) {
+    const marker = detailed
+      ? L.marker(stop.latlng, {
+          icon: L.divIcon({ className: "", html: badge(stop.glyph, stop.access), iconSize: stop.glyph === "bus" ? [18, 18] : [22, 22] }),
+          keyboard: false,
+          zIndexOffset: stop.glyph === "bus" ? 0 : 1000, // stations stay above bus stops
+        })
+      : L.circleMarker(stop.latlng, {
+          radius: 4, weight: 1.5, fillOpacity: 1, fillColor: stop.access.fill,
+          color: stop.access.ring,
+        });
+    stop[key] = marker.bindTooltip(text(stop.label));
+  }
+  return stop[key];
 }
 
 // Only draw stops that are on screen: there are over 13,000 bus stops.
@@ -408,14 +445,21 @@ function refreshStops() {
     if (!layer?.on) return;
     layer.shownStops.clearLayers();
     if (map.getZoom() < stopZoom) return;
-    layer.stops.forEach((marker) => bounds.contains(marker.getLatLng()) && layer.shownStops.addLayer(marker));
-    layer.shownStops.eachLayer((marker) => marker.bringToFront());
+    layer.stops.forEach((stop) => {
+      const detailed = map.getZoom() >= ICON_ZOOM[stop.glyph];
+      if (!bounds.contains(stop.latlng)) return;
+      const marker = stopMarker(stop, detailed);
+      layer.shownStops.addLayer(marker);
+      marker.bringToFront?.();
+    });
   });
 }
 
 async function toggleTransit(id, on) {
   try {
-    if (!transit[id]) transit[id] = buildTransitLayer(await api(`/api/transit/${id}`));
+    if (!transit[id]) {
+      transit[id] = buildTransitLayer(await api(`/api/transit/${id}`), TRANSIT.find((t) => t.id === id).icon);
+    }
     const layer = transit[id];
     layer.on = $(`t-${id}`).checked; // the box may have changed while loading
     if (layer.on) {
@@ -426,6 +470,7 @@ async function toggleTransit(id, on) {
       map.removeLayer(layer.group);
       map.removeLayer(layer.shownStops);
     }
+    $("stop-key").hidden = !TRANSIT.some((t) => $(`t-${t.id}`).checked);
   } catch (error) {
     $(`t-${id}`).checked = false;
     setStatus(`Could not load layer: ${error.message}`, true);
@@ -434,7 +479,7 @@ async function toggleTransit(id, on) {
 
 async function buildTransitControls() {
   const { available } = await api("/api/transit");
-  TRANSIT.forEach(({ id, label }) => {
+  TRANSIT.forEach(({ id, label, icon }) => {
     const row = document.createElement("label");
     row.className = "check";
     const box = document.createElement("input");
@@ -442,22 +487,20 @@ async function buildTransitControls() {
     box.id = `t-${id}`;
     box.disabled = !available.includes(id);
     box.addEventListener("change", () => toggleTransit(id, box.checked));
-    row.append(box, text(box.disabled ? `${label} (no data)` : label));
+    const mark = badge(icon, icon === "bus" ? ACCESS.bus : ACCESS[1]);
+    row.append(box, mark, text(box.disabled ? `${label} (no data)` : label));
     $("transit").append(row);
-    if (id === "subway") {
-      const key = document.createElement("div");
-      key.className = "station-key";
-      Object.values(ADA).forEach((style) => {
-        const item = text(style.label);
-        const dot = document.createElement("i");
-        dot.style.background = style.fillColor;
-        dot.style.borderColor = style.color === "#ffffff" ? style.fillColor : style.color;
-        item.prepend(dot);
-        key.append(item);
-      });
-      $("transit").append(key);
-    }
   });
+
+  const key = document.createElement("div");
+  key.id = "stop-key";
+  key.hidden = true;
+  [ACCESS[1], ACCESS[2], ACCESS[0], ACCESS.bus].forEach((access) => {
+    const item = document.createElement("div");
+    item.append(badge(access === ACCESS.bus ? "bus" : "subway", access), text(access.label));
+    key.append(item);
+  });
+  $("legend").append(key);
   map.on("moveend", refreshStops);
 }
 

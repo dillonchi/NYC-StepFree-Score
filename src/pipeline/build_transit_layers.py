@@ -99,7 +99,12 @@ def gtfs_features(
                     if row.get("parent_station") or row.get("location_type", "") not in ("", "0", "1"):
                         continue
                     if served is None or row["stop_id"] in served:
-                        stops[row["stop_id"]] = {"name": row["stop_name"], "at": _point(row, "stop")}
+                        stop = {"name": row["stop_name"], "at": _point(row, "stop")}
+                        # GTFS wheelchair_boarding: 1 = accessible, 2 = not, blank or 0 = unstated.
+                        ada = {"1": "1", "2": "0"}.get(row.get("wheelchair_boarding", ""))
+                        if ada:
+                            stop["ada"] = ada
+                        stops[row["stop_id"]] = stop
 
     features = []
     for name, parts in sorted(lines.items()):
@@ -118,7 +123,7 @@ def gtfs_features(
     for stop in stops.values():
         features.append({
             "type": "Feature",
-            "properties": {"kind": "stop", "name": stop["name"], "color": default_color},
+            "properties": {"kind": "stop", **{k: v for k, v in stop.items() if k != "at"}},
             "geometry": {"type": "Point", "coordinates": stop["at"]},
         })
     return features
