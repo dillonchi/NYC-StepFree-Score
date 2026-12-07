@@ -25,6 +25,7 @@ from src.pipeline.scoring_engine import MODES, SERVICE_TIERS  # noqa: E402
 from src.pipeline.service_frequency import departures_per_hour  # noqa: E402
 
 RAMPS_CSV = ROOT / "data/raw/pedestrian_ramps.csv"
+LAND_AREAS_GEOJSON = ROOT / "data/raw/nta_2020.geojson"
 STREETS_CSV = ROOT / "data/raw/street_centerline.csv"
 BOROUGHS_GEOJSON = ROOT / "data/raw/nyc_boroughs.geojson"
 BUS_STOPS_GEOJSON = ROOT / "data/processed/mta_bus_stops.geojson"
@@ -38,6 +39,9 @@ CLUSTER_EPS_METERS = 28.0
 H3_RESOLUTION = 9
 # 90% of street crossings have a ramp within 14 m, so none within 40 m means no record.
 UNRECORDED_METERS = 40.0
+# Neighborhood types that are not ordinary neighborhoods. The rest have a blank land type.
+LAND_TYPES = {5: "jail", 7: "cemetery", 8: "airport", 9: "park"}
+NOT_PUBLIC = {"jail", "airport"}  # their crossings are left out of the score
 BOROUGH_NAMES = {1: "Manhattan", 2: "Bronx", 3: "Brooklyn", 4: "Queens", 5: "Staten Island"}
 
 
@@ -201,7 +205,21 @@ def add_features(intersections: pd.DataFrame, unrecorded: pd.DataFrame) -> pd.Da
     return out.drop(columns=["x", "y"])
 
 
-def build_land_grid(intersections: pd.DataFrame) -> gpd.GeoDataFrame:
+def land_areas() -> gpd.GeoDataFrame:
+    areas = gpd.read_file(LAND_AREAS_GEOJSON).to_crs(WGS84_CRS)
+    areas["land_type"] = areas["NTAType"].astype(int).map(LAND_TYPES).fillna("")
+    return areas.rename(columns={"NTAName": "place"})[["place", "land_type", "geometry"]]
+
+
+def area_at(lon, lat, areas: gpd.GeoDataFrame) -> pd.DataFrame:
+    """The place name and land type under each point; blank outside every area."""
+    points = gpd.GeoDataFrame(geometry=gpd.points_from_xy(lon, lat), crs=WGS84_CRS)
+    found = gpd.sjoin(points, areas, how="left", predicate="within")
+    found = found[~found.index.duplicated()]
+    return found[["place", "land_type"]].fillna("")
+
+
+def build_land_grid(intersections: pd.DataFrame, areas: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """H3 cells covering all borough land, including cells with no intersections."""
     cells: dict[str, str] = {}
     boroughs = gpd.read_file(BOROUGHS_GEOJSON).to_crs(WGS84_CRS)
@@ -214,8 +232,15 @@ def build_land_grid(intersections: pd.DataFrame) -> gpd.GeoDataFrame:
         cells.setdefault(cell, name)
 
     ids = sorted(cells)
+    centres = [h3.cell_to_latlng(c) for c in ids]
+    labels = area_at([lon for _, lon in centres], [lat for lat, _ in centres], areas)
     return gpd.GeoDataFrame(
-        {"h3_index": ids, "borough": [cells[c] for c in ids]},
+        {
+            "h3_index": ids,
+            "borough": [cells[c] for c in ids],
+            "place": labels["place"].to_numpy(),
+            "land_type": labels["land_type"].to_numpy(),
+        },
         geometry=[shape(h3.cells_to_geo([c])) for c in ids],
         crs=WGS84_CRS,
     )
@@ -234,9 +259,14 @@ def main() -> None:
     print(f"--> Added {len(unrecorded):,} street crossings with no curb ramp record.")
     intersections = add_features(clustered, unrecorded)
 
-    grid = build_land_grid(intersections)
+    areas = land_areas()
+    closed = area_at(intersections["lon"], intersections["lat"], areas)["land_type"].isin(NOT_PUBLIC).to_numpy()
+    intersections = intersections[~closed].reset_index(drop=True)
+    print(f"--> Left out {closed.sum():,} crossings inside airports and Rikers Island.")
+
+    grid = build_land_grid(intersections, areas)
     empty = len(grid) - intersections["h3_index"].nunique()
-    print(f"--> Land grid: {len(grid):,} H3 res-9 cells ({empty:,} with no curb data).")
+    print(f"--> Land grid: {len(grid):,} H3 res-9 cells ({empty:,} not scored).")
 
     FEATURES_PARQUET.parent.mkdir(parents=True, exist_ok=True)
     intersections.to_parquet(FEATURES_PARQUET, index=False)

@@ -202,6 +202,22 @@ def fetch_bus_stops(out_path: str = "data/raw/stops.txt"):
     print(f"--> Saved {len(stops):,} bus stops to {out_path}")
 
 
+LAND_AREAS_URL = (  # 2020 Neighborhood Tabulation Areas, from NYC DCP
+    "https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/arcgis/rest/services/"
+    "NYC_Neighborhood_Tabulation_Areas_2020/FeatureServer/0/query"
+    "?where=1%3D1&outFields=NTAName,NTAType&outSR=4326&f=geojson"
+)
+
+
+def fetch_land_areas(out_path: str = "data/raw/nta_2020.geojson"):
+    raw = _urlopen_with_retry(LAND_AREAS_URL)
+    if len(json.loads(raw).get("features", [])) < 250:
+        raise RuntimeError("Neighborhood boundary download looks truncated.")
+    with open(out_path, "wb") as f:
+        f.write(raw)
+    print(f"--> Saved neighborhood boundaries to {out_path}")
+
+
 CENTERLINE_URL = "https://data.cityofnewyork.us/api/views/inkn-q76z/rows.csv?accessType=DOWNLOAD"
 CENTERLINE_COLUMNS = ["thegeom", "fullstreetname", "boroughcode", "fromlevelcode", "tolevelcode"]
 MIN_EXPECTED_STREETS = 80_000  # about 96,000 walkable street segments
@@ -248,6 +264,8 @@ def fetch_missing():
         fetch_all_pedestrian_ramps()
     if missing("data/raw/street_centerline.csv"):
         fetch_street_centerline()
+    if missing("data/raw/nta_2020.geojson"):
+        fetch_land_areas()
     if missing("data/raw/mta_subway_stations.json"):
         fetch_subway_stations()
     if missing("data/raw/stops.txt") and missing("data/raw/mta_bus_stops.json"):

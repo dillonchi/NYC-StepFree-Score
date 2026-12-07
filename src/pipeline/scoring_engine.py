@@ -13,7 +13,7 @@ FEATURES_PARQUET = ROOT / "data/processed/nyc_intersections_features.parquet"
 LAND_GRID_GEOJSON = ROOT / "data/processed/nyc_h3_land_grid.geojson"
 SWEEP_REPORT = ROOT / "data/processed/sensitivity_sweep_results.json"
 
-CATEGORIES = ["Low Barrier", "Moderate Barrier", "High Barrier", "Severe Barrier", "No Curb Data"]
+CATEGORIES = ["Low Barrier", "Moderate Barrier", "High Barrier", "Severe Barrier", "Not Scored"]
 CATEGORY_EDGES = [25.0, 50.0, 75.0]
 SEVERE, NO_DATA = 3, 4
 FEET_PER_METER = 3.28084  # distances are stored in meters and shown in feet

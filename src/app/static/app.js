@@ -14,6 +14,16 @@ const $ = (id) => document.getElementById(id);
 // The server works in meters; everything shown to people is in feet or miles.
 const FEET_PER_METER = 3.28084;
 const feet = (m) => Math.round(m * FEET_PER_METER);
+const UNSCORED = {
+  airport: "Not scored: airport",
+  jail: "Not scored: Rikers Island",
+  park: "Park: paths not measured",
+  cemetery: "Cemetery: paths not measured",
+};
+function unscoredLabel(props) {
+  return UNSCORED[props.land_type] ?? "Not scored: no street crossing data";
+}
+
 function distance(m) {
   const ft = m * FEET_PER_METER;
   return ft < 5280 / 2 ? `${Math.round(ft).toLocaleString("en-US")} ft` : `${(ft / 5280).toFixed(1)} mi`;
@@ -295,9 +305,9 @@ function renderInspector() {
 
   $("i-name").textContent = state.config.names[i];
   $("i-h3").textContent = props.h3_index;
-  $("i-borough").textContent = props.borough;
+  $("i-borough").textContent = [props.borough, props.place].filter(Boolean).join(" · ");
   $("i-score").textContent = empty ? "–" : cells.score[i].toFixed(1);
-  $("i-tag").textContent = state.config.categories[category];
+  $("i-tag").textContent = category === NO_DATA ? unscoredLabel(props) : state.config.categories[category];
   $("i-tag").style.background = COLORS[category];
   $("i-tag").style.color = category < 3 ? "#161616" : "#ffffff";
   $("i-count").textContent = cells.count[i];
@@ -332,7 +342,7 @@ function renderInspector() {
     p75: "Cell = lower quartile: 25th percentile of its intersection scores.",
   }[p.agg_mode];
   $("i-formula").textContent = empty
-    ? "No curb ramp records in this cell, so it is not scored."
+    ? "No scored street crossings in this cell."
     : `${state.result.formula}\n\n${how}\n${parts.map((part) => part[1].toFixed(1)).join(" + ")} = ${cells.score[i].toFixed(1)}`;
 }
 

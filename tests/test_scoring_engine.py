@@ -69,10 +69,10 @@ class ScoringTest(unittest.TestCase):
             self.assertAlmostEqual(parts, result["score"][0], places=6, msg=mode)
             self.assertEqual(result["worst_score"][0], 17.5)
 
-    def test_empty_cell_is_no_curb_data(self):
+    def test_empty_cell_is_not_scored(self):
         result = score_intersections_and_aggregate(ScoreParams(**SPLIT), toy_data())
         self.assertEqual(result["count"][1], 0)
-        self.assertEqual(CATEGORIES[result["category"][1]], "No Curb Data")
+        self.assertEqual(CATEGORIES[result["category"][1]], "Not Scored")
         self.assertTrue(np.isfinite(result["score"]).all())
 
     def test_weights_normalise_to_100(self):

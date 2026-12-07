@@ -31,7 +31,8 @@ Every weight, mode share and the frequency effect can be set to zero in the left
 
 Read the scores with these limits in mind:
 
-- Intersections come from curb ramp records, plus street crossings from the city's street centerline with no ramp record within 131 ft. Those score zero for ramps. Some may be gaps in the records and not missing ramps. A cell with neither shows as "No Curb Data".
+- Intersections come from curb ramp records, plus street crossings from the city's street centerline with no ramp record within 131 ft. Those score zero for ramps. Some may be gaps in the records and not missing ramps. A cell with neither shows as "Not Scored".
+- Airports and Rikers Island are not scored, because their roads are not public streets. Parks and cemeteries are scored where public crossings fall in the cell; the rest are labelled "paths not measured". Nothing here measures park paths, entrances or slopes. Land types come from the 2020 Neighborhood Tabulation Areas.
 - Ramps within 92 ft of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
 - A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 164 ft. Some may be real intersections that lack ramps.
 
@@ -68,6 +69,7 @@ Navigating New York City with a physical disability, mobility aid, stroller, or 
 |:------------------------------------------ |:---------------- |:-------------------------------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------ |
 | **Pedestrian Ramp Locations**              | NYC DOT          | [`u7ws-2dus`](https://data.cityofnewyork.us/Transportation/Pedestrian-Ramp-Locations-Map-/u7ws-2dus)                 | Sidewalk corner curb cut inventory, conditions, and missing ramp quadrants.                                  |
 | **Street Centerline (CSCL)**               | NYC OTI          | [`inkn-q76z`](https://data.cityofnewyork.us/d/inkn-q76z)                                                             | Street segments used to find crossings that have no curb ramp record.                                        |
+| **Neighborhood Tabulation Areas 2020**     | NYC DCP          | [`9nt8-h7nd`](https://data.cityofnewyork.us/d/9nt8-h7nd)                                                             | Marks airports, Rikers Island, parks and cemeteries, and names each cell's neighborhood.                     |
 | **Accessible Pedestrian Signals (APS)**    | NYC DOT          | [`umfn-twbz`](https://data.cityofnewyork.us/Transportation/Accessible-Pedestrian-Signal-Locations-Map-/umfn-twbz)    | Intersections with audible and vibrotactile street crossing indicators.                                      |
 | **Planimetric Elevation Points**           | NYC OTI          | [`szwg-xci6`](https://data.cityofnewyork.us/Transportation/NYC-Planimetric-Database-Elevation-Points/szwg-xci6)      | Spot elevation data used to derive street terrain slope percentages (`rise / run * 100`).                    |
 | **Subway Accessible Station Availability** | MTA / NYS        | [`thh2-syn7`](https://data.ny.gov/Transportation/MTA-Subway-Accessible-Station-Platform-Availabilit/thh2-syn7)       | Monthly elevator reliability, step-free access status, and station entry points.                             |

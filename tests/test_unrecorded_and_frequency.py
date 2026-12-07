@@ -3,10 +3,13 @@ import unittest
 import zipfile
 from pathlib import Path
 
-import numpy as np
+import geopandas as gpd
 import pandas as pd
+from shapely.geometry import box
 
-from src.pipeline.precompute_intersections import _metric_xy, street_crossings, unrecorded_intersections
+from src.pipeline.precompute_intersections import (
+    NOT_PUBLIC, _metric_xy, area_at, street_crossings, unrecorded_intersections,
+)
 from src.pipeline.service_frequency import departures_per_hour
 
 
@@ -34,6 +37,18 @@ class StreetCrossingTest(unittest.TestCase):
         missing = unrecorded_intersections(nodes, far)
         self.assertEqual(missing["ramp_count"].tolist(), [0])
         self.assertEqual(missing["borough"].tolist(), ["Queens"])
+
+
+class LandAreaTest(unittest.TestCase):
+    def test_points_take_the_area_under_them(self):
+        areas = gpd.GeoDataFrame(
+            {"place": ["Test Airport"], "land_type": ["airport"]},
+            geometry=[box(-73.9, 40.7, -73.8, 40.8)], crs="EPSG:4326",
+        )
+        found = area_at([-73.85, -74.5], [40.75, 40.75], areas)
+        self.assertEqual(found["land_type"].tolist(), ["airport", ""])
+        self.assertEqual(found["place"].tolist(), ["Test Airport", ""])
+        self.assertIn("airport", NOT_PUBLIC)
 
 
 class FrequencyTest(unittest.TestCase):
