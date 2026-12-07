@@ -1,15 +1,13 @@
 # NYC-StepFree-Score
 
-```
 
-```
-
-# The Inaccessible Map (`data-nyc-26-inaccessability`)
 
 An open-source spatial ETL pipeline and composite scoring engine built for NYC Open Data Week 2027. This project maps physical and structural barriers to mobility across New York City by synthesizing municipal datasets on sidewalk infrastructure, transit accessibility, building architecture, terrain slope, and ambulatory disability demographics into a unified Uber H3 spatial hex grid.
 
 Project by Medha and Dillon
 ---
+
+## 
 
 ## Project Intention & Scope
 
@@ -38,11 +36,3 @@ Navigating New York City with a physical disability, mobility aid, stroller, or 
 | **Citywide Mobility Survey (CMS) 2022**    | NYC DOT          | [`7qdz-u9hr`](https://data.cityofnewyork.us/d/7qdz-u9hr), [`5mb3-padx`](https://data.cityofnewyork.us/d/5mb3-padx)   | Travel behavior, mode preferences, and demographic profiles of NYC residents.                                |
 | **Pedestrian Mobility Plan Demand**        | NYC DOT          | [`fwpa-qxaf`](https://data.cityofnewyork.us/d/fwpa-qxaf)                                                             | Street category framework ranking pedestrian volume and foot traffic demand.                                 |
 | **MapPLUTO**                               | NYC DCP          | [Planning Portal](https://www.nyc.gov/site/planning/data-maps/open-data/dcp-quota-pluto.page)                        | Tax lot footprints used to identify multi-story (4+ floor) residential walk-up buildings.                    |
-
----
-
-## Repository Architecture
-
-```text
-
-```
