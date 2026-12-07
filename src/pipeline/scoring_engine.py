@@ -30,6 +30,8 @@ MODES = ("bus", "subway", "rail", "ferry")  # step-free ways to travel
 # (minimum weekday departures per hour, share of full service credit). Six an hour, one
 # every 10 minutes, is full service; the last tier is anything served less than hourly.
 SERVICE_TIERS = ((6, 1.0), (5, 5 / 6), (4, 4 / 6), (3, 3 / 6), (2, 2 / 6), (1, 1 / 6), (0, 1 / 12))
+# Land types a cell can be hidden for; each has a hide_ setting and a share_ grid column.
+LAND_KINDS = ("park", "cemetery", "airport", "jail", "special")
 DISTANCE_COLUMNS = {
     "bus": "nearest_bus_m",
     "ada_subway": "nearest_ada_subway_m",
@@ -55,6 +57,13 @@ class ScoreParams:
     m_rail: float = 100
     m_ferry: float = 25
     freq_weight: float = 100  # percent; 0 ignores how often a stop is served
+    # Hide a cell when the ticked land types cover at least hide_share percent of its land.
+    hide_share: float = 50
+    hide_park: bool = False
+    hide_cemetery: bool = False
+    hide_airport: bool = False
+    hide_jail: bool = False
+    hide_special: bool = False
 
     def weights(self) -> tuple[float, float, float]:
         """Weights rescaled to sum to 100 (all zero stays all zero)."""
@@ -90,7 +99,7 @@ PRESETS = [
 class ScoringData:
     """Intersection features as NumPy arrays, indexed against a fixed list of H3 cells."""
 
-    def __init__(self, intersections: pd.DataFrame, cell_ids: list, boroughs: list):
+    def __init__(self, intersections: pd.DataFrame, cell_ids: list, boroughs: list, shares: dict | None = None):
         self.cell_ids = list(cell_ids)
         self.boroughs = list(boroughs)
         position = {cell: i for i, cell in enumerate(self.cell_ids)}
@@ -120,6 +129,7 @@ class ScoringData:
         )
 
         n_cells = len(self.cell_ids)
+        self.shares = {k: np.asarray((shares or {}).get(k, np.zeros(n_cells)), dtype=float) for k in LAND_KINDS}
         self.count = np.bincount(self.cell, minlength=n_cells)
         self.occupied = np.flatnonzero(self.count)
         self.sizes = self.count[self.occupied]
@@ -127,6 +137,14 @@ class ScoringData:
         self.avg_ramps = self._per_cell_mean(self.ramps)
         self.midblock_count = self.per_cell_count(self.midblock)
         self.unrecorded_count = self.per_cell_count(self.ramps == 0)
+
+    def hidden_cells(self, params: "ScoreParams") -> np.ndarray:
+        covered = np.zeros(len(self.cell_ids))
+        for kind in LAND_KINDS:
+            if getattr(params, f"hide_{kind}"):
+                covered += self.shares[kind]
+        # At 0 percent, any cell that touches a ticked place is hidden, but no others.
+        return (covered > 0) & (covered >= params.hide_share)
 
     def cell_distances(self, index: int) -> dict | None:
         """[closest, farthest] meters to each kind of stop across the cell's intersections."""
@@ -151,6 +169,7 @@ class ScoringData:
             pd.read_parquet(features),
             [p["h3_index"] for p in properties],
             [p["borough"] for p in properties],
+            {k: [p.get(f"share_{k}", 0) for p in properties] for k in LAND_KINDS},
         )
 
 
@@ -250,6 +269,7 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
         "transit_pts": earned[1],
         "subway_pts": earned[2],
         "category": category,
+        "hidden": data.hidden_cells(params).astype(np.int8),
         "midblock_count": data.midblock_count,
         "short_transit_count": data.per_cell_count(credit < 0.999),
         "no_transit_count": data.per_cell_count(credit <= 0),
@@ -259,15 +279,17 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
 
 
 def summarize(result: dict) -> dict:
-    scored = result["count"] > 0
-    counts = np.bincount(result["category"], minlength=len(CATEGORIES))
+    shown = result["hidden"] == 0  # hidden cells are left out of every total
+    scored = (result["count"] > 0) & shown
+    counts = np.bincount(result["category"][shown], minlength=len(CATEGORIES))
     return {
         "citywide_mean": round(float(result["score"][scored].mean()), 2) if scored.any() else 0.0,
         "severe_cell_count": int(counts[SEVERE]),
         "category_counts": {name: int(counts[i]) for i, name in enumerate(CATEGORIES)},
         "scored_cell_count": int(scored.sum()),
         "total_cell_count": int(len(scored)),
-        "intersection_count": int(result["count"].sum()),
+        "intersection_count": int(result["count"][shown].sum()),
+        "hidden_cell_count": int((~shown).sum()),
     }
 
 
@@ -277,19 +299,21 @@ def run_sensitivity_loop(
     out_path: Path = SWEEP_REPORT,
     agg_mode: str = "mean",
     top_n: int = 10,
+    view: dict | None = None,
 ) -> dict:
     """Score every profile and report which cells change category against the default weights."""
     data = data or default_data()
     profiles = profiles or PRESETS
-    base_params = ScoreParams(agg_mode=agg_mode)
+    view = view or {}  # hide_ settings, applied to every profile alike
+    base_params = ScoreParams(agg_mode=agg_mode, **view)
     base = score_intersections_and_aggregate(base_params, data)
 
     iterations = []
     for profile in profiles:
-        params = replace(profile["params"], agg_mode=agg_mode)
+        params = replace(profile["params"], agg_mode=agg_mode, **view)
         result = score_intersections_and_aggregate(params, data)
         delta = result["score"] - base["score"]
-        flipped = np.flatnonzero(result["category"] != base["category"])
+        flipped = np.flatnonzero((result["category"] != base["category"]) & (result["hidden"] == 0))
         top = flipped[np.argsort(-np.abs(delta[flipped]), kind="stable")][:top_n]
         iterations.append({
             "name": profile["name"],

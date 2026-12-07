@@ -86,6 +86,16 @@
         <p class="helper" id="dots-note"></p>
       </section>
       <section>
+        <h2>Hide places</h2>
+        <label class="check"><input type="checkbox" data-hide="hide_park"><span>Parks</span></label>
+        <label class="check"><input type="checkbox" data-hide="hide_cemetery"><span>Cemeteries</span></label>
+        <label class="check"><input type="checkbox" data-hide="hide_airport"><span>Airports</span></label>
+        <label class="check"><input type="checkbox" data-hide="hide_jail"><span>Rikers Island (jail)</span></label>
+        <label class="check"><input type="checkbox" data-hide="hide_special"><span>Other special use (bases, rail yards)</span></label>
+        <div class="slider" data-key="hide_share" data-label="Hide when at least this % of a cell" data-min="0" data-max="100" data-step="5"></div>
+        <p class="helper" id="hide-note">Hidden cells also leave the city score and severe count.</p>
+      </section>
+      <section>
         <h2>Transit layers</h2>
         <div id="transit"></div>
         <p class="helper" id="transit-note">View only. Scores already count accessible transit, whether or not a layer is on.</p>

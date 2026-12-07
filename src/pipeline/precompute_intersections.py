@@ -40,7 +40,7 @@ H3_RESOLUTION = 9
 # 90% of street crossings have a ramp within 14 m, so none within 40 m means no record.
 UNRECORDED_METERS = 40.0
 # Neighborhood types that are not ordinary neighborhoods. The rest have a blank land type.
-LAND_TYPES = {5: "jail", 7: "cemetery", 8: "airport", 9: "park"}
+LAND_TYPES = {5: "jail", 6: "special", 7: "cemetery", 8: "airport", 9: "park"}
 NOT_PUBLIC = {"jail", "airport"}  # their crossings are left out of the score
 BOROUGH_NAMES = {1: "Manhattan", 2: "Bronx", 3: "Brooklyn", 4: "Queens", 5: "Staten Island"}
 
@@ -219,6 +219,19 @@ def area_at(lon, lat, areas: gpd.GeoDataFrame) -> pd.DataFrame:
     return found[["place", "land_type"]].fillna("")
 
 
+def land_shares(grid: gpd.GeoDataFrame, areas: gpd.GeoDataFrame) -> pd.DataFrame:
+    """Percent of each cell's land that belongs to each land type, one share_ column each."""
+    cells = grid[["geometry"]].to_crs(NYC_METRIC_CRS).reset_index(names="cell")
+    pieces = gpd.overlay(cells, areas.to_crs(NYC_METRIC_CRS), how="intersection", keep_geom_type=True)
+    pieces["area"] = pieces.geometry.area
+    land = pieces.groupby("cell")["area"].sum()  # water is outside every neighborhood
+    shares = pd.DataFrame(index=grid.index)
+    for kind in LAND_TYPES.values():
+        inside = pieces[pieces["land_type"] == kind].groupby("cell")["area"].sum()
+        shares[f"share_{kind}"] = (inside / land * 100).reindex(grid.index).fillna(0).round().astype(int)
+    return shares
+
+
 def build_land_grid(intersections: pd.DataFrame, areas: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     """H3 cells covering all borough land, including cells with no intersections."""
     cells: dict[str, str] = {}
@@ -232,18 +245,20 @@ def build_land_grid(intersections: pd.DataFrame, areas: gpd.GeoDataFrame) -> gpd
         cells.setdefault(cell, name)
 
     ids = sorted(cells)
+    shapes = [shape(h3.cells_to_geo([c])) for c in ids]
     centres = [h3.cell_to_latlng(c) for c in ids]
     labels = area_at([lon for _, lon in centres], [lat for lat, _ in centres], areas)
-    return gpd.GeoDataFrame(
+    grid = gpd.GeoDataFrame(
         {
             "h3_index": ids,
             "borough": [cells[c] for c in ids],
             "place": labels["place"].to_numpy(),
             "land_type": labels["land_type"].to_numpy(),
         },
-        geometry=[shape(h3.cells_to_geo([c])) for c in ids],
+        geometry=shapes,
         crs=WGS84_CRS,
     )
+    return grid.join(land_shares(grid, areas))
 
 
 def main() -> None:

@@ -14,6 +14,9 @@ const $ = (id) => document.getElementById(id);
 // The server works in meters; everything shown to people is in feet or miles.
 const FEET_PER_METER = 3.28084;
 const feet = (m) => Math.round(m * FEET_PER_METER);
+const LAND_NAMES = {
+  park: "park", cemetery: "cemetery", airport: "airport", jail: "jail", special: "other special use",
+};
 const UNSCORED = {
   airport: "Not scored: airport",
   jail: "Not scored: Rikers Island",
@@ -32,6 +35,7 @@ const state = {
   params: {
     w_ramp: 70, w_bus: 30, w_subway: 0, target_ramps: 8, bus_radius_m: 175, subway_radius_m: 150, agg_mode: "mean",
     m_bus: 100, m_subway: 100, m_rail: 100, m_ferry: 25, freq_weight: 100,
+    hide_share: 50, hide_park: false, hide_cemetery: false, hide_airport: false, hide_jail: false, hide_special: false,
   },
   config: null,
   result: null,
@@ -86,6 +90,12 @@ function addBasemap(key) {
 
 /* ---------- Controls ---------- */
 function buildSliders() {
+  document.querySelectorAll("[data-hide]").forEach((box) => {
+    box.addEventListener("change", () => {
+      state.params[box.dataset.hide] = box.checked;
+      scheduleScore();
+    });
+  });
   document.querySelectorAll(".slider[data-key]").forEach((box) => {
     const { key, label, min, max, step, unit } = box.dataset;
     box.innerHTML = `<label for="s-${key}"><span>${label}</span><output id="o-${key}"></output></label>
@@ -114,17 +124,23 @@ function syncControls() {
   $("weight-note").textContent = total
     ? `Scaled to 100: ${[p.w_ramp, p.w_bus, p.w_subway].map((w) => Math.round((w / total) * 100)).join(" / ")}`
     : "All weights are zero, so every scored cell is 100.";
+  document.querySelectorAll("[data-hide]").forEach((box) => { box.checked = Boolean(p[box.dataset.hide]); });
   document.querySelectorAll("[data-agg]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.agg === p.agg_mode));
   const active = state.config?.presets.find((preset) =>
     // Distances set by a slider are whole feet, so allow a small difference in meters.
-    Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || Math.abs(p[k] - v) < 0.2));
+    Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || k.startsWith("hide_") || Math.abs(p[k] - v) < 0.2));
   document.querySelectorAll("#presets .preset").forEach((b) => b.setAttribute("aria-pressed", b.textContent === active?.name));
 }
 
 function applyPreset(preset) {
-  state.params = { ...preset.params, agg_mode: state.params.agg_mode };
+  state.params = { ...preset.params, agg_mode: state.params.agg_mode, ...viewSettings() };
   syncControls();
   return score();
+}
+
+// Hidden places are a choice about the view, so profiles leave them as they are.
+function viewSettings() {
+  return Object.fromEntries(Object.entries(state.params).filter(([key]) => key.startsWith("hide_")));
 }
 
 function stopLoop() {
@@ -196,6 +212,10 @@ function cellStyle(index) {
   const category = state.result ? state.result.cells.category[index] : NO_DATA;
   const selected = index === state.selected;
   const dotsShown = map.hasLayer(dotLayer);
+  if (state.result?.cells.hidden[index]) {
+    // A hidden cell that was searched for still gets its outline.
+    return { fillOpacity: 0, opacity: selected ? 1 : 0, color: "#0f62fe", weight: selected ? 3 : 0 };
+  }
   return {
     fillColor: COLORS[category],
     // Empty cells stay fainter than scored ones; dots need a quieter background.
@@ -319,7 +339,11 @@ function renderInspector() {
 
   $("i-name").textContent = state.config.names[i];
   $("i-h3").textContent = props.h3_index;
-  $("i-borough").textContent = [props.borough, props.place].filter(Boolean).join(" · ");
+  const shares = Object.entries(LAND_NAMES)
+    .filter(([kind]) => props[`share_${kind}`] > 0)
+    .map(([kind, name]) => `${props[`share_${kind}`]}% ${name}`);
+  $("i-borough").textContent = [props.borough, props.place, ...shares, cells.hidden[i] ? "hidden on map" : ""]
+    .filter(Boolean).join(" · ");
   $("i-score").textContent = empty ? "–" : cells.score[i].toFixed(1);
   $("i-tag").textContent = category === NO_DATA ? unscoredLabel(props) : state.config.categories[category];
   $("i-tag").style.background = COLORS[category];
@@ -614,7 +638,7 @@ async function runSweep() {
   stopLoop();
   $("sweep").disabled = true;
   try {
-    const report = await api("/api/sweep", { agg_mode: state.params.agg_mode });
+    const report = await api("/api/sweep", { agg_mode: state.params.agg_mode, view: state.params });
     $("sweep-note").textContent = `${report.iterations.length} profiles in ${report.compute_ms} ms, compared with default weights (${state.params.agg_mode}). Saved to data/processed/sensitivity_sweep_results.json. Select a row for its changed cells.`;
     const rows = report.iterations.map((iteration) => {
       const pick = document.createElement("button");

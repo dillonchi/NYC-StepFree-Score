@@ -67,6 +67,12 @@ class Params(BaseModel):
     m_rail: float = Field(100, ge=0, le=100)
     m_ferry: float = Field(25, ge=0, le=100)
     freq_weight: float = Field(100, ge=0, le=100)
+    hide_share: float = Field(50, ge=0, le=100)
+    hide_park: bool = False
+    hide_cemetery: bool = False
+    hide_airport: bool = False
+    hide_jail: bool = False
+    hide_special: bool = False
 
     def to_engine(self) -> ScoreParams:
         return ScoreParams(**{k: getattr(self, k) for k in Params.model_fields})
@@ -110,6 +116,7 @@ def all_profiles() -> list[dict]:
 class SweepRequest(BaseModel):
     profiles: list[Profile] | None = Field(None, max_length=50)
     agg_mode: Literal["mean", "max", "p75"] = "mean"
+    view: Params | None = None  # only its hide_ settings are used
 
 
 @app.get("/")
@@ -213,9 +220,11 @@ def score(params: Params):
 @app.post("/api/intersections")
 def intersections(req: DotsRequest):
     data = state["data"]
-    scores = score_intersections(req.to_engine(), data)[0]
+    params = req.to_engine()
+    scores = score_intersections(params, data)[0]
     inside = np.flatnonzero(
-        (data.lat >= req.south) & (data.lat <= req.north)
+        ~data.hidden_cells(params)[data.cell]
+        & (data.lat >= req.south) & (data.lat <= req.north)
         & (data.lon >= req.west) & (data.lon <= req.east)
     )
     shown = inside[:MAX_DOTS]
@@ -241,6 +250,7 @@ def sweep(req: SweepRequest):
     chosen = [{"name": p.name, "params": p.params} for p in req.profiles] if req.profiles else all_profiles()
     profiles = [{"name": p["name"], "params": p["params"].to_engine()} for p in chosen]
     started = time.perf_counter()
-    report = run_sensitivity_loop(profiles, state["data"], agg_mode=req.agg_mode)
+    view = {k: v for k, v in req.view.model_dump().items() if k.startswith("hide_")} if req.view else None
+    report = run_sensitivity_loop(profiles, state["data"], agg_mode=req.agg_mode, view=view)
     report["compute_ms"] = round((time.perf_counter() - started) * 1000, 2)
     return report

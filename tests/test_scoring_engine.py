@@ -16,6 +16,7 @@ from src.pipeline.scoring_engine import (
     run_sensitivity_loop,
     score_intersections,
     score_intersections_and_aggregate,
+    summarize,
     transit_credit,
 )
 
@@ -196,6 +197,18 @@ class ScoringTest(unittest.TestCase):
         self.assertEqual(no_reach["subway_pts"][0], 10.0)
         none_expected = score_intersections_and_aggregate(ScoreParams(**SPLIT, target_ramps=0), data)
         self.assertEqual(none_expected["ramp_pts"][0], 70.0)
+
+    def test_hidden_places_leave_the_totals(self):
+        data = toy_data()
+        data.shares["park"] = np.array([40.0, 0.0])
+        data.shares["cemetery"] = np.array([20.0, 0.0])
+        hidden = lambda **k: score_intersections_and_aggregate(ScoreParams(**k), data)["hidden"].tolist()
+        self.assertEqual(hidden(), [0, 0])  # nothing ticked
+        self.assertEqual(hidden(hide_park=True), [0, 0])  # 40% is under the default 50%
+        self.assertEqual(hidden(hide_park=True, hide_cemetery=True), [1, 0])  # together 60%
+        self.assertEqual(hidden(hide_park=True, hide_share=0), [1, 0])  # untouched cells stay
+        totals = summarize(score_intersections_and_aggregate(ScoreParams(hide_park=True, hide_share=40), data))
+        self.assertEqual((totals["scored_cell_count"], totals["intersection_count"], totals["hidden_cell_count"]), (0, 0, 1))
 
     def test_sweep_writes_report(self):
         with tempfile.TemporaryDirectory() as tmp:

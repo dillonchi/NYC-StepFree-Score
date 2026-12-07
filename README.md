@@ -44,6 +44,8 @@ Accessibility for rail and ferry stops comes from the `wheelchair_boarding` fiel
 
 For the Staten Island Ferry, download [siferry-gtfs.zip](https://www.nyc.gov/html/dot/downloads/misc/siferry-gtfs.zip) in a browser, save it as `data/raw/gtfs/si_ferry.zip`, and run `./start.sh --rebuild`.
 
+**Hiding places.** Tick parks, cemeteries, airports, Rikers Island or other special-use land, and set the share of a cell's land they must cover for the cell to be hidden. Shares add up across ticked types, and water is not counted. Hidden cells leave the map, the city score and the severe count. At 0%, any cell touching a ticked place is hidden. Profiles do not change these choices; "Use current settings at startup" saves them.
+
 **Saved settings.** Save the current sliders as a named profile, or make them the startup settings. Both are stored in `data/user/settings.json` on the machine running the app, so every browser using that server sees them. Git ignores the file, so profiles are not shared with other copies of the project.
 
 **Cell names.** Each cell has a three-word name such as `maple-otter-lantern`, shown in the diagnostics panel and accepted in the search box. The names come from this project's own word list and are unrelated to what3words.
