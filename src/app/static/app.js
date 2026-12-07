@@ -149,10 +149,20 @@ function toggleLoop() {
 }
 
 /* ---------- Scoring ---------- */
-let debounce;
-function scheduleScore() {
-  clearTimeout(debounce);
-  debounce = setTimeout(score, 150);
+// One request at a time, so the map keeps updating while a slider is still moving.
+let scoring = false;
+let moved = false;
+async function scheduleScore() {
+  if (scoring) {
+    moved = true;
+    return;
+  }
+  scoring = true;
+  do {
+    moved = false;
+    await score();
+  } while (moved);
+  scoring = false;
 }
 
 async function score() {
@@ -174,7 +184,11 @@ async function score() {
     renderInspector();
     refreshDots();
   } catch (error) {
-    setStatus(`Scoring failed: ${error.message}`, true);
+    stopLoop();
+    // fetch raises a TypeError when nothing answers at all.
+    setStatus(error instanceof TypeError
+      ? `The app server at ${location.host} is not running. Start it with start.command, then reload.`
+      : `Scoring failed: ${error.message}`, true);
   }
 }
 
