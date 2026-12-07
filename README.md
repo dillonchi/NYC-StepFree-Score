@@ -9,6 +9,8 @@ Project by Medha and Dillon
 
 ## 
 
+New to the project? Start with the [lesson plans](docs/LESSON_PLANS.md). The [project brief](docs/PROJECT_BRIEF.md) covers what is built and what is planned.
+
 ## Run the live map
 
 Double-click `start.command`, or run:
