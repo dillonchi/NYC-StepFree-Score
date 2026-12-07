@@ -6,6 +6,9 @@ import json
 import urllib.request
 import urllib.parse
 import urllib.error
+import shutil
+import tempfile
+import zipfile
 
 os.makedirs("data/raw", exist_ok=True)
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
@@ -59,7 +62,52 @@ def fetch_nyc_boroughs(out_path: str = "data/raw/nyc_boroughs.geojson"):
     raise RuntimeError("Failed to download NYC Borough Boundaries GeoJSON.")
 
 
+RAMP_EXPORT_URL = "https://data.cityofnewyork.us/api/views/ufzp-rrqu/rows.csv?accessType=DOWNLOAD"
+RAMP_COLUMNS = ["the_geom", "cornerid", "rampid", "borough"]
+MIN_EXPECTED_RAMPS = 200_000  # dataset holds 217,679 rows; fewer means a truncated download
+SUBWAY_URL = "https://data.ny.gov/resource/39hk-dx4f.json?$limit=5000"
+BUS_GTFS_FEEDS = ["bx", "b", "m", "q", "si", "busco"]
+
+
+def _download_to_file(url: str, path: str, timeout: int = 300):
+    req = urllib.request.Request(url, headers={"User-Agent": "nyc-stepfree-score/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(path, "wb") as f:
+        shutil.copyfileobj(resp, f)
+
+
+def fetch_ramps_bulk_export(out_path: str = "data/raw/pedestrian_ramps.csv"):
+    """One-request full export. Skips the SODA query engine, which returns 503 for most paged queries."""
+    tmp_path = out_path + ".download"
+    try:
+        _download_to_file(RAMP_EXPORT_URL, tmp_path)
+        total = 0
+        with open(tmp_path, "r", encoding="utf-8-sig", newline="") as src, \
+                open(out_path + ".new", "w", encoding="utf-8", newline="") as dst:
+            writer = csv.DictWriter(dst, fieldnames=RAMP_COLUMNS)
+            writer.writeheader()
+            for row in csv.DictReader(src):
+                row = {k.lower(): v for k, v in row.items()}
+                writer.writerow({c: row[c] for c in RAMP_COLUMNS})
+                total += 1
+        if total < MIN_EXPECTED_RAMPS:
+            raise RuntimeError(f"Bulk export returned only {total:,} rows")
+        os.replace(out_path + ".new", out_path)
+        print(f"--> Saved {total:,} pedestrian ramps to {out_path} (bulk export)")
+    finally:
+        for p in (tmp_path, out_path + ".new"):
+            if os.path.exists(p):
+                os.remove(p)
+
+
 def fetch_all_pedestrian_ramps(out_path: str = "data/raw/pedestrian_ramps.csv", page_size: int = 15000):
+    try:
+        fetch_ramps_bulk_export(out_path)
+    except Exception as e:
+        print(f"[Notice] Bulk export failed ({e}); falling back to paged queries.")
+        fetch_ramps_paged(out_path, page_size)
+
+
+def fetch_ramps_paged(out_path: str, page_size: int = 15000):
     base_url = "https://data.cityofnewyork.us/resource/ufzp-rrqu.csv"
     part_path = out_path + ".part"
     last_rampid = -1
@@ -127,6 +175,47 @@ def fetch_all_pedestrian_ramps(out_path: str = "data/raw/pedestrian_ramps.csv", 
     print(f"--> Completed! Saved {total_rows:,} pedestrian ramps to {out_path}")
 
 
+def fetch_subway_stations(out_path: str = "data/raw/mta_subway_stations.json"):
+    raw = _urlopen_with_retry(SUBWAY_URL)
+    if len(json.loads(raw)) < 400:
+        raise RuntimeError("Subway station download looks truncated.")
+    with open(out_path, "wb") as f:
+        f.write(raw)
+    print(f"--> Saved subway stations to {out_path}")
+
+
+def fetch_bus_stops(out_path: str = "data/raw/stops.txt"):
+    """Merge stops.txt from all six MTA bus GTFS feeds (five NYCT boroughs plus MTA Bus Company)."""
+    stops = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for feed in BUS_GTFS_FEEDS:
+            zip_path = os.path.join(tmp, f"{feed}.zip")
+            _download_to_file(f"https://rrgtfsfeeds.s3.amazonaws.com/gtfs_{feed}.zip", zip_path)
+            with zipfile.ZipFile(zip_path) as z, z.open("stops.txt") as member:
+                for row in csv.DictReader(io.TextIOWrapper(member, encoding="utf-8-sig")):
+                    stops[row["stop_id"]] = row
+    fields = ["stop_id", "stop_name", "stop_lat", "stop_lon"]
+    with open(out_path, "w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(stops.values())
+    print(f"--> Saved {len(stops):,} bus stops to {out_path}")
+
+
+def fetch_missing():
+    """Download only the raw inputs that are absent or empty."""
+    def missing(path):
+        return not os.path.exists(path) or os.path.getsize(path) == 0
+
+    if missing("data/raw/nyc_boroughs.geojson"):
+        fetch_nyc_boroughs()
+    if missing("data/raw/pedestrian_ramps.csv"):
+        fetch_all_pedestrian_ramps()
+    if missing("data/raw/mta_subway_stations.json"):
+        fetch_subway_stations()
+    if missing("data/raw/stops.txt") and missing("data/raw/mta_bus_stops.json"):
+        fetch_bus_stops()
+
+
 if __name__ == "__main__":
-    fetch_nyc_boroughs()
-    fetch_all_pedestrian_ramps()
+    fetch_missing()

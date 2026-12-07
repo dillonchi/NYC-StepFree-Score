@@ -1,0 +1,73 @@
+"""Run from the project root: python -m unittest discover -s tests"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src.pipeline.scoring_engine import (
+    CATEGORIES,
+    ScoreParams,
+    ScoringData,
+    run_sensitivity_loop,
+    score_intersections_and_aggregate,
+)
+
+
+def toy_data() -> ScoringData:
+    """Cell A holds three intersections, cell B holds none."""
+    frame = pd.DataFrame({
+        "h3_index": ["A", "A", "A"],
+        "ramp_count": [8, 4, 2],
+        "nearest_bus_m": [50.0, 200.0, 500.0],
+        "nearest_non_ada_subway_m": [1000.0, 1000.0, 100.0],
+        "lat": [40.7, 40.7, 40.7],
+        "lon": [-74.0, -74.0, -74.0],
+    })
+    return ScoringData(frame, ["A", "B"], ["Manhattan", "Queens"])
+
+
+class ScoringTest(unittest.TestCase):
+    # Default scores: 0, 70*0.5 + 20 = 55, 70*0.75 + 20 + 10 = 82.5
+    def test_mean_max_and_p75(self):
+        data = toy_data()
+        for mode, expected in [("mean", 45.833), ("max", 82.5), ("p75", 68.75)]:
+            result = score_intersections_and_aggregate(ScoreParams(agg_mode=mode), data)
+            self.assertAlmostEqual(result["score"][0], expected, places=2, msg=mode)
+            parts = result["ramp_pts"][0] + result["bus_pts"][0] + result["subway_pts"][0]
+            self.assertAlmostEqual(parts, result["score"][0], places=6, msg=mode)
+            self.assertEqual(result["max_score"][0], 82.5)
+
+    def test_empty_cell_is_no_curb_data(self):
+        result = score_intersections_and_aggregate(ScoreParams(), toy_data())
+        self.assertEqual(result["count"][1], 0)
+        self.assertEqual(CATEGORIES[result["category"][1]], "No Curb Data")
+        self.assertTrue(np.isfinite(result["score"]).all())
+
+    def test_weights_normalise_to_100(self):
+        data = toy_data()
+        small = score_intersections_and_aggregate(ScoreParams(w_ramp=7, w_bus=2, w_subway=1), data)
+        base = score_intersections_and_aggregate(ScoreParams(), data)
+        np.testing.assert_allclose(small["score"], base["score"])
+
+    def test_all_zero_weights_score_zero(self):
+        result = score_intersections_and_aggregate(ScoreParams(w_ramp=0, w_bus=0, w_subway=0), toy_data())
+        self.assertEqual(result["score"][0], 0.0)
+
+    def test_radius_changes_bus_points(self):
+        result = score_intersections_and_aggregate(ScoreParams(bus_radius_m=400), toy_data())
+        self.assertAlmostEqual(result["bus_pts"][0], 20 / 3, places=6)
+
+    def test_sweep_writes_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "sweep.json"
+            report = run_sensitivity_loop(data=toy_data(), out_path=out)
+            self.assertEqual(len(report["iterations"]), 6)
+            self.assertEqual(json.loads(out.read_text())["iterations"][1]["flipped_cell_count"], 0)
+            self.assertTrue(out.with_suffix(".csv").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

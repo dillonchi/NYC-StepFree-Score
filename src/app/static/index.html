@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NYC Step-Free Score</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="shell">
+    <h1><span>NYC</span> Step-Free Score</h1>
+    <p id="status" role="status">Loading map…</p>
+  </header>
+
+  <main>
+    <aside class="panel controls" aria-label="Scoring controls">
+      <section class="tiles" aria-label="Citywide summary">
+        <div class="tile"><span>Citywide mean</span><strong id="sum-mean">–</strong></div>
+        <div class="tile"><span>Severe cells</span><strong id="sum-severe">–</strong></div>
+        <div class="tile"><span>Intersections</span><strong id="sum-intersections">–</strong></div>
+        <div class="tile"><span>Recalculation</span><strong id="sum-ms">–</strong></div>
+      </section>
+
+      <section>
+        <h2>Presets</h2>
+        <div id="presets" class="presets"></div>
+        <button id="loop" class="btn btn--primary" aria-pressed="false">Play loop</button>
+        <button id="sweep" class="btn btn--tertiary">Run full sensitivity sweep</button>
+      </section>
+
+      <section>
+        <h2>Weights</h2>
+        <div class="slider" data-key="w_ramp" data-label="Curb ramp scarcity" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_bus" data-label="No bus stop in reach" data-min="0" data-max="100" data-step="1"></div>
+        <div class="slider" data-key="w_subway" data-label="Near non-ADA subway" data-min="0" data-max="100" data-step="1"></div>
+        <p class="helper" id="weight-note"></p>
+      </section>
+
+      <section>
+        <h2>Thresholds</h2>
+        <div class="slider" data-key="target_ramps" data-label="Expected ramps per intersection" data-min="1" data-max="16" data-step="1"></div>
+        <div class="slider" data-key="bus_radius_m" data-label="Bus catchment (m)" data-min="100" data-max="400" data-step="5"></div>
+        <div class="slider" data-key="subway_radius_m" data-label="Subway impact radius (m)" data-min="50" data-max="400" data-step="5"></div>
+      </section>
+
+      <section>
+        <h2 id="agg-label">Cell aggregation</h2>
+        <div class="switcher" role="group" aria-labelledby="agg-label">
+          <button data-agg="mean" aria-pressed="true">Mean</button>
+          <button data-agg="max" aria-pressed="false">Max bottleneck</button>
+          <button data-agg="p75" aria-pressed="false">P75</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="dots">
+          <span>Show intersection dots (zoom 15+)</span>
+        </label>
+        <p class="helper" id="dots-note"></p>
+      </section>
+    </aside>
+
+    <div class="map-wrap">
+      <div id="map"></div>
+      <div class="legend" id="legend" aria-label="Map legend"></div>
+
+      <aside class="panel inspector" id="inspector" aria-label="Cell diagnostics" inert>
+        <div class="inspector__head">
+          <h2>Cell diagnostics</h2>
+          <button class="close" id="inspector-close" aria-label="Close diagnostics">×</button>
+        </div>
+        <code id="i-h3"></code>
+        <p class="helper" id="i-borough"></p>
+        <div class="score-row"><strong id="i-score"></strong><span class="tag" id="i-tag"></span></div>
+        <dl>
+          <div><dt>Intersections</dt><dd id="i-count"></dd></div>
+          <div><dt>Avg ramps each</dt><dd id="i-ramps"></dd></div>
+          <div><dt>Worst intersection</dt><dd id="i-max"></dd></div>
+        </dl>
+        <div id="i-bars"></div>
+        <h3>Formula</h3>
+        <pre id="i-formula"></pre>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="sweep-dialog" aria-labelledby="sweep-title">
+    <div class="inspector__head">
+      <h2 id="sweep-title">Sensitivity sweep</h2>
+      <button class="close" id="sweep-close" aria-label="Close sweep results">×</button>
+    </div>
+    <p class="helper" id="sweep-note"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Profile</th><th>Citywide mean</th><th>Severe cells</th><th>Cells that changed category</th></tr></thead>
+        <tbody id="sweep-rows"></tbody>
+      </table>
+    </div>
+    <h3 id="flips-title">Largest changes</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>H3 cell</th><th>Borough</th><th>From</th><th>To</th><th>Change</th></tr></thead>
+        <tbody id="flip-rows"></tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,368 @@
+"use strict";
+
+const COLORS = ["#ff8389", "#da1e28", "#a2191f", "#520408", "#697077"];
+const NO_DATA = 4;
+const LOOP_MS = 2500;
+const DOT_ZOOM = 15;
+const ESRI = {
+  url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+  options: { maxNativeZoom: 16, maxZoom: 18, attribution: "Tiles &copy; Esri" },
+};
+
+const $ = (id) => document.getElementById(id);
+const state = {
+  params: { w_ramp: 70, w_bus: 20, w_subway: 10, target_ramps: 8, bus_radius_m: 175, subway_radius_m: 150, agg_mode: "mean" },
+  config: null,
+  result: null,
+  layers: [],
+  selected: null,
+  loopTimer: null,
+  loopIndex: 0,
+  scoreSeq: 0,
+  dotSeq: 0,
+};
+
+const map = L.map("map", { preferCanvas: true, zoomControl: false }).setView([40.7128, -73.94], 11);
+L.control.zoom({ position: "topleft" }).addTo(map);
+const dotLayer = L.layerGroup();
+
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+async function api(path, body) {
+  const response = await fetch(path, body && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${path} returned ${response.status}`);
+  return response.json();
+}
+
+/* ---------- Basemap ---------- */
+function addBasemap(key) {
+  if (!key) {
+    L.tileLayer(ESRI.url, ESRI.options).addTo(map);
+    return;
+  }
+  const carto = L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}`, {
+    maxZoom: 18, attribution: "&copy; OpenStreetMap contributors, &copy; CARTO",
+  }).addTo(map);
+  let failures = 0;
+  carto.on("tileerror", () => {
+    if (++failures === 4) {
+      map.removeLayer(carto);
+      L.tileLayer(ESRI.url, ESRI.options).addTo(map);
+    }
+  });
+}
+
+/* ---------- Controls ---------- */
+function buildSliders() {
+  document.querySelectorAll(".slider").forEach((box) => {
+    const { key, label, min, max, step } = box.dataset;
+    box.innerHTML = `<label for="s-${key}"><span>${label}</span><output id="o-${key}"></output></label>
+      <input type="range" id="s-${key}" min="${min}" max="${max}" step="${step}">`;
+    $(`s-${key}`).addEventListener("input", (event) => {
+      stopLoop();
+      state.params[key] = Number(event.target.value);
+      syncControls();
+      scheduleScore();
+    });
+  });
+}
+
+function syncControls() {
+  const p = state.params;
+  document.querySelectorAll(".slider").forEach((box) => {
+    const key = box.dataset.key;
+    const input = $(`s-${key}`);
+    input.value = p[key];
+    input.style.setProperty("--fill", `${((p[key] - input.min) / (input.max - input.min)) * 100}%`);
+    $(`o-${key}`).textContent = p[key];
+  });
+  const total = p.w_ramp + p.w_bus + p.w_subway;
+  $("weight-note").textContent = total
+    ? `Scaled to 100: ${[p.w_ramp, p.w_bus, p.w_subway].map((w) => Math.round((w / total) * 100)).join(" / ")}`
+    : "All weights are zero, so every scored cell is 0.";
+  document.querySelectorAll("[data-agg]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.agg === p.agg_mode));
+  const active = state.config?.presets.find((preset) =>
+    Object.entries(preset.params).every(([k, v]) => k === "agg_mode" || p[k] === v));
+  document.querySelectorAll("#presets button").forEach((b) => b.setAttribute("aria-pressed", b.textContent === active?.name));
+}
+
+function applyPreset(preset) {
+  state.params = { ...preset.params, agg_mode: state.params.agg_mode };
+  syncControls();
+  return score();
+}
+
+function stopLoop() {
+  clearInterval(state.loopTimer);
+  state.loopTimer = null;
+  $("loop").textContent = "Play loop";
+  $("loop").setAttribute("aria-pressed", "false");
+}
+
+function toggleLoop() {
+  if (state.loopTimer) return stopLoop();
+  const step = () => {
+    const presets = state.config.presets;
+    const preset = presets[state.loopIndex++ % presets.length];
+    applyPreset(preset);
+    setStatus(`Looping: ${preset.name}`);
+  };
+  state.loopTimer = setInterval(step, LOOP_MS);
+  $("loop").textContent = "Pause loop";
+  $("loop").setAttribute("aria-pressed", "true");
+  step();
+}
+
+/* ---------- Scoring ---------- */
+let debounce;
+function scheduleScore() {
+  clearTimeout(debounce);
+  debounce = setTimeout(score, 150);
+}
+
+async function score() {
+  const seq = ++state.scoreSeq;
+  const started = performance.now();
+  try {
+    const result = await api("/api/score", state.params);
+    if (seq !== state.scoreSeq) return; // a newer request has superseded this one
+    state.result = result;
+    paint();
+    const s = result.summary;
+    $("sum-mean").textContent = s.citywide_mean.toFixed(1);
+    $("sum-severe").textContent = s.severe_cell_count.toLocaleString();
+    $("sum-intersections").textContent = s.intersection_count.toLocaleString();
+    $("sum-ms").textContent = `${result.compute_ms.toFixed(1)} ms`;
+    if (!state.loopTimer) {
+      setStatus(`${s.scored_cell_count.toLocaleString()} scored cells of ${s.total_cell_count.toLocaleString()} · round trip ${Math.round(performance.now() - started)} ms`);
+    }
+    renderInspector();
+    refreshDots();
+  } catch (error) {
+    setStatus(`Scoring failed: ${error.message}`, true);
+  }
+}
+
+function cellStyle(index) {
+  const category = state.result ? state.result.cells.category[index] : NO_DATA;
+  const selected = index === state.selected;
+  const dotsShown = map.hasLayer(dotLayer);
+  return {
+    fillColor: COLORS[category],
+    fillOpacity: category === NO_DATA ? 0.35 : dotsShown ? 0.25 : 0.75,
+    color: selected ? "#0f62fe" : "#ffffff",
+    // Borders would wash out the fill while hexes are only a few pixels wide.
+    weight: selected ? 3 : map.getZoom() >= 13 ? 0.5 : 0,
+    opacity: selected ? 1 : 0.6,
+  };
+}
+
+function paint() {
+  state.layers.forEach((layer, index) => layer.setStyle(cellStyle(index)));
+}
+
+/* ---------- Inspector ---------- */
+function select(index) {
+  const previous = state.selected;
+  state.selected = index;
+  if (previous !== null) state.layers[previous].setStyle(cellStyle(previous));
+  if (index !== null) {
+    state.layers[index].setStyle(cellStyle(index));
+    state.layers[index].bringToFront();
+  }
+  $("inspector").classList.toggle("open", index !== null);
+  $("inspector").inert = index === null;
+  renderInspector();
+}
+
+function renderInspector() {
+  const i = state.selected;
+  if (i === null || !state.result) return;
+  const cells = state.result.cells;
+  const props = state.layers[i].feature.properties;
+  const empty = cells.count[i] === 0;
+  const category = cells.category[i];
+
+  $("i-h3").textContent = props.h3_index;
+  $("i-borough").textContent = props.borough;
+  $("i-score").textContent = empty ? "–" : cells.score[i].toFixed(1);
+  $("i-tag").textContent = state.config.categories[category];
+  $("i-tag").style.background = COLORS[category];
+  $("i-tag").style.color = category === 0 ? "#161616" : "#ffffff";
+  $("i-count").textContent = cells.count[i];
+  $("i-ramps").textContent = empty ? "–" : cells.avg_ramps[i].toFixed(1);
+  $("i-max").textContent = empty ? "–" : cells.max_score[i].toFixed(1);
+
+  const p = state.params;
+  const total = p.w_ramp + p.w_bus + p.w_subway || 1;
+  const parts = [
+    ["Curb ramp scarcity", cells.ramp_pts[i], (p.w_ramp / total) * 100],
+    ["No bus stop in reach", cells.bus_pts[i], (p.w_bus / total) * 100],
+    ["Near non-ADA subway", cells.subway_pts[i], (p.w_subway / total) * 100],
+  ];
+  $("i-bars").innerHTML = empty ? "" : parts.map(([label, points, weight]) => `
+    <div class="bar">
+      <p><span>${label}</span><span>${points.toFixed(1)} of ${weight.toFixed(1)}</span></p>
+      <div role="img" aria-label="${label}: ${points.toFixed(1)} of ${weight.toFixed(1)} points"><i style="width:${weight ? (points / weight) * 100 : 0}%"></i></div>
+    </div>`).join("");
+
+  const how = {
+    mean: "Cell = mean of its intersection scores.",
+    max: "Cell = its worst intersection.",
+    p75: "Cell = 75th percentile of its intersection scores.",
+  }[p.agg_mode];
+  $("i-formula").textContent = empty
+    ? "No curb ramp records in this cell, so it is not scored."
+    : `${state.result.formula}\n\n${how}\n${parts.map((part) => part[1].toFixed(1)).join(" + ")} = ${cells.score[i].toFixed(1)}`;
+}
+
+/* ---------- Intersection dots ---------- */
+async function refreshDots() {
+  const wanted = $("dots").checked;
+  const visible = wanted && map.getZoom() >= DOT_ZOOM;
+  const seq = ++state.dotSeq;
+  $("dots-note").textContent = wanted && !visible ? `Zoom in to ${DOT_ZOOM} or closer to see dots.` : "";
+  if (!visible) {
+    if (map.hasLayer(dotLayer)) {
+      map.removeLayer(dotLayer);
+      paint();
+    }
+    return;
+  }
+  const b = map.getBounds();
+  try {
+    const data = await api("/api/intersections", {
+      ...state.params, south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast(),
+    });
+    if (seq !== state.dotSeq) return;
+    dotLayer.clearLayers();
+    if (!map.hasLayer(dotLayer)) dotLayer.addTo(map);
+    paint();
+    data.points.forEach(([lat, lon, value, ramps, bus, subway]) => {
+      const category = value < 25 ? 0 : value < 50 ? 1 : value < 75 ? 2 : 3;
+      L.circleMarker([lat, lon], { radius: 5, fillColor: COLORS[category], fillOpacity: 1, color: "#fff", weight: 2 })
+        .bindTooltip(`Score ${value} · ${ramps} ramps · bus ${bus} m · non-ADA subway ${subway} m`)
+        .addTo(dotLayer);
+    });
+    if (data.total > data.points.length) {
+      $("dots-note").textContent = `Showing ${data.points.length.toLocaleString()} of ${data.total.toLocaleString()}; zoom in for the rest.`;
+    }
+  } catch (error) {
+    setStatus(`Could not load dots: ${error.message}`, true);
+  }
+}
+
+/* ---------- Sensitivity sweep ---------- */
+function row(values) {
+  const tr = document.createElement("tr");
+  values.forEach((value) => {
+    const td = document.createElement("td");
+    td.append(value);
+    tr.append(td);
+  });
+  return tr;
+}
+
+function showFlips(iteration) {
+  $("flips-title").textContent = `Largest changes: ${iteration.name}`;
+  const rows = iteration.top_flipped_cells.map((cell) => {
+    const link = document.createElement("button");
+    link.textContent = cell.h3_index;
+    link.addEventListener("click", () => {
+      $("sweep-dialog").close();
+      const index = state.layers.findIndex((l) => l.feature.properties.h3_index === cell.h3_index);
+      map.setView(state.layers[index].getBounds().getCenter(), 15);
+      select(index);
+    });
+    return row([link, cell.borough, cell.from, cell.to, `${cell.delta > 0 ? "+" : ""}${cell.delta}`]);
+  });
+  if (!rows.length) rows.push(row(["No cells change category.", "", "", "", ""]));
+  $("flip-rows").replaceChildren(...rows);
+}
+
+async function runSweep() {
+  stopLoop();
+  $("sweep").disabled = true;
+  try {
+    const report = await api("/api/sweep", { agg_mode: state.params.agg_mode });
+    $("sweep-note").textContent = `${report.iterations.length} profiles in ${report.compute_ms} ms, compared with default weights (${state.params.agg_mode}). Saved to data/processed/sensitivity_sweep_results.json. Select a row for its changed cells.`;
+    const rows = report.iterations.map((iteration) => {
+      const pick = document.createElement("button");
+      pick.textContent = iteration.name;
+      const tr = row([pick, iteration.citywide_mean.toFixed(2), iteration.severe_cell_count, iteration.flipped_cell_count]);
+      tr.dataset.name = iteration.name;
+      tr.addEventListener("click", () => {
+        rows.forEach((other) => other.setAttribute("aria-selected", other === tr));
+        showFlips(iteration);
+      });
+      return tr;
+    });
+    $("sweep-rows").replaceChildren(...rows);
+    const widest = report.iterations.reduce((a, b) => (b.flipped_cell_count > a.flipped_cell_count ? b : a));
+    rows[report.iterations.indexOf(widest)].setAttribute("aria-selected", "true");
+    showFlips(widest);
+    $("sweep-dialog").showModal();
+  } catch (error) {
+    setStatus(`Sweep failed: ${error.message}`, true);
+  } finally {
+    $("sweep").disabled = false;
+  }
+}
+
+/* ---------- Start ---------- */
+async function init() {
+  buildSliders();
+  const [config, grid] = await Promise.all([api("/api/config"), api("/api/grid")]);
+  state.config = config;
+  addBasemap(config.carto_key);
+
+  L.geoJSON(grid, {
+    style: () => ({ weight: 0.5, color: "#fff", fillColor: COLORS[NO_DATA], fillOpacity: 0.25 }),
+    onEachFeature: (feature, layer) => {
+      const index = state.layers.push(layer) - 1;
+      layer.on("click", () => select(index));
+    },
+  }).addTo(map);
+
+  config.presets.forEach((preset, index) => {
+    const button = document.createElement("button");
+    button.textContent = preset.name;
+    button.addEventListener("click", () => {
+      stopLoop();
+      state.loopIndex = index + 1;
+      applyPreset(preset);
+    });
+    $("presets").append(button);
+  });
+
+  $("legend").innerHTML = config.categories.map((name, i) => {
+    const range = ["0–25", "25–50", "50–75", "75–100"][i];
+    return `<div><i style="background:${COLORS[i]};opacity:${i === NO_DATA ? 0.4 : 1}"></i>${name}${range ? ` (${range})` : ""}</div>`;
+  }).join("");
+
+  document.querySelectorAll("[data-agg]").forEach((button) => button.addEventListener("click", () => {
+    state.params.agg_mode = button.dataset.agg;
+    syncControls();
+    score();
+  }));
+  $("loop").addEventListener("click", toggleLoop);
+  $("sweep").addEventListener("click", runSweep);
+  $("sweep-close").addEventListener("click", () => $("sweep-dialog").close());
+  $("inspector-close").addEventListener("click", () => select(null));
+  $("dots").addEventListener("change", refreshDots);
+  map.on("zoomend", paint);
+  map.on("moveend", () => $("dots").checked && refreshDots());
+  document.addEventListener("keydown", (event) => event.key === "Escape" && state.selected !== null && select(null));
+
+  syncControls();
+  await score();
+}
+
+init().catch((error) => setStatus(`Could not start: ${error.message}`, true));

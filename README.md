@@ -9,6 +9,29 @@ Project by Medha and Dillon
 
 ## 
 
+## Run the live map
+
+Double-click `start.command`, or run:
+
+```bash
+./start.sh
+```
+
+The first start downloads any missing raw files, builds the intersection features, and opens `http://127.0.0.1:8000` in Chrome. Later starts skip the build. Use `./start.sh --rebuild` after changing raw data.
+
+Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
+
+Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count, no bus stop within reach, and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+
+Read the scores with two limits in mind:
+
+- Intersections are built from curb ramp records, so a corner with no record at all does not appear. A cell with no records shows as "No Curb Data".
+- Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster, and mid-block ramps can form a small one.
+
+Tests: `.venv/bin/python -m unittest discover -s tests`
+
+---
+
 ## Project Intention & Scope
 
 Navigating New York City with a physical disability, mobility aid, stroller, or luggage often reveals significant infrastructure failures: broken subway elevators, missing curb ramps, unnavigable terrain inclines, and unannounced construction blockages. While individual city agencies publish spatial datasets for specific assets, there is no unified metric that aggregates these physical barriers to evaluate overall street-level reachability.

@@ -1,0 +1,237 @@
+"""Stage 2: vectorized intersection scoring, H3 aggregation and sensitivity sweeps."""
+import csv
+import json
+from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[2]
+FEATURES_PARQUET = ROOT / "data/processed/nyc_intersections_features.parquet"
+LAND_GRID_GEOJSON = ROOT / "data/processed/nyc_h3_land_grid.geojson"
+SWEEP_REPORT = ROOT / "data/processed/sensitivity_sweep_results.json"
+
+CATEGORIES = ["Low Barrier", "Moderate Barrier", "High Barrier", "Severe Barrier", "No Curb Data"]
+CATEGORY_EDGES = [25.0, 50.0, 75.0]
+SEVERE, NO_DATA = 3, 4
+
+
+@dataclass(frozen=True)
+class ScoreParams:
+    w_ramp: float = 70
+    w_bus: float = 20
+    w_subway: float = 10
+    target_ramps: int = 8
+    bus_radius_m: float = 175
+    subway_radius_m: float = 150
+    agg_mode: str = "mean"  # "mean" | "max" | "p75"
+
+    def weights(self) -> tuple[float, float, float]:
+        """Weights rescaled to sum to 100 (all zero stays all zero)."""
+        total = self.w_ramp + self.w_bus + self.w_subway
+        scale = 100.0 / total if total > 0 else 0.0
+        return self.w_ramp * scale, self.w_bus * scale, self.w_subway * scale
+
+    def formula(self) -> str:
+        wr, wb, ws = self.weights()
+        return (
+            f"score = {wr:.1f} × (1 − min(ramps, {self.target_ramps}) / {self.target_ramps})"
+            f" + {wb:.1f} × [nearest bus > {self.bus_radius_m:.0f} m]"
+            f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m:.0f} m]"
+        )
+
+
+PRESETS = [
+    {"name": "Manual Wheelchair 150m", "params": ScoreParams(bus_radius_m=150)},
+    {"name": "Roll-Shed Default 175m", "params": ScoreParams()},
+    {"name": "Limited Mobility 250m", "params": ScoreParams(bus_radius_m=250)},
+    {"name": "Able-Bodied 400m", "params": ScoreParams(bus_radius_m=400)},
+    {"name": "Ramp-Heavy 85/10/5", "params": ScoreParams(w_ramp=85, w_bus=10, w_subway=5)},
+    {"name": "Transit-Heavy 40/40/20", "params": ScoreParams(w_ramp=40, w_bus=40, w_subway=20)},
+]
+
+
+class ScoringData:
+    """Intersection features as NumPy arrays, indexed against a fixed list of H3 cells."""
+
+    def __init__(self, intersections: pd.DataFrame, cell_ids: list, boroughs: list):
+        self.cell_ids = list(cell_ids)
+        self.boroughs = list(boroughs)
+        position = {cell: i for i, cell in enumerate(self.cell_ids)}
+        cell = intersections["h3_index"].map(position)
+        if cell.isna().any():
+            raise ValueError("Land grid is out of date; rebuild with ./start.sh --rebuild")
+
+        # Sorting by cell once makes every per-cell group a contiguous slice.
+        order = np.argsort(cell.to_numpy(), kind="stable")
+        frame = intersections.iloc[order]
+        self.cell = cell.to_numpy()[order].astype(np.int64)
+        self.ramps = frame["ramp_count"].to_numpy(float)
+        self.bus_m = frame["nearest_bus_m"].to_numpy(float)
+        self.subway_m = frame["nearest_non_ada_subway_m"].to_numpy(float)
+        self.lat = frame["lat"].to_numpy(float)
+        self.lon = frame["lon"].to_numpy(float)
+
+        n_cells = len(self.cell_ids)
+        self.count = np.bincount(self.cell, minlength=n_cells)
+        self.occupied = np.flatnonzero(self.count)
+        self.sizes = self.count[self.occupied]
+        self.starts = np.concatenate([[0], np.cumsum(self.sizes)[:-1]]).astype(np.int64)
+        self.avg_ramps = self._per_cell_mean(self.ramps)
+
+    def _per_cell_mean(self, values: np.ndarray) -> np.ndarray:
+        totals = np.bincount(self.cell, weights=values, minlength=len(self.cell_ids))
+        return totals / np.maximum(self.count, 1)
+
+    @classmethod
+    def load(cls, features: Path = FEATURES_PARQUET, grid: Path = LAND_GRID_GEOJSON) -> "ScoringData":
+        properties = [f["properties"] for f in json.loads(Path(grid).read_text())["features"]]
+        return cls(
+            pd.read_parquet(features),
+            [p["h3_index"] for p in properties],
+            [p["borough"] for p in properties],
+        )
+
+
+@lru_cache(maxsize=1)
+def default_data() -> ScoringData:
+    return ScoringData.load()
+
+
+def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndarray, ...]:
+    """Per-intersection (score, ramp points, bus points, subway points)."""
+    wr, wb, ws = params.weights()
+    target = float(params.target_ramps)
+    ramp = wr * (1.0 - np.minimum(data.ramps, target) / target)
+    bus = wb * (data.bus_m > params.bus_radius_m)
+    subway = ws * (data.subway_m <= params.subway_radius_m)
+    return ramp + bus + subway, ramp, bus, subway
+
+
+def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | None = None) -> dict:
+    """Score every intersection, then roll up to H3 cells.
+
+    Returns arrays aligned with data.cell_ids. The three point arrays always add up to
+    "score": for "max" they come from the worst intersection, for "p75" they are
+    interpolated between the two intersections that bracket the percentile.
+    """
+    data = data or default_data()
+    score, ramp, bus, subway = score_intersections(params, data)
+    parts = (ramp, bus, subway)
+    n_cells = len(data.cell_ids)
+    occ, starts, sizes = data.occupied, data.starts, data.sizes
+
+    # Order intersections by (cell, score) so rank-based picks are simple index maths.
+    ranked = np.lexsort((score, data.cell))
+    worst = ranked[starts + sizes - 1]
+    max_score = np.zeros(n_cells)
+    max_score[occ] = score[worst]
+
+    if params.agg_mode == "mean":
+        cell_parts = [data._per_cell_mean(p) for p in parts]
+    else:
+        if params.agg_mode == "max":
+            low, high, frac = worst, worst, 0.0
+        elif params.agg_mode == "p75":
+            rank = 0.75 * (sizes - 1)
+            floor = np.floor(rank).astype(np.int64)
+            low = ranked[starts + floor]
+            high = ranked[starts + np.ceil(rank).astype(np.int64)]
+            frac = rank - floor
+        else:
+            raise ValueError(f"Unknown agg_mode: {params.agg_mode}")
+        cell_parts = []
+        for part in parts:
+            values = np.zeros(n_cells)
+            values[occ] = part[low] + (part[high] - part[low]) * frac
+            cell_parts.append(values)
+
+    cell_score = cell_parts[0] + cell_parts[1] + cell_parts[2]
+    # Round before binning so a displayed 50.0 is never labelled "Moderate".
+    category = np.searchsorted(CATEGORY_EDGES, np.round(cell_score, 1), side="right")
+    category[data.count == 0] = NO_DATA
+
+    return {
+        "score": cell_score,
+        "max_score": max_score,
+        "count": data.count,
+        "avg_ramps": data.avg_ramps,
+        "ramp_pts": cell_parts[0],
+        "bus_pts": cell_parts[1],
+        "subway_pts": cell_parts[2],
+        "category": category,
+    }
+
+
+def summarize(result: dict) -> dict:
+    scored = result["count"] > 0
+    counts = np.bincount(result["category"], minlength=len(CATEGORIES))
+    return {
+        "citywide_mean": round(float(result["score"][scored].mean()), 2) if scored.any() else 0.0,
+        "severe_cell_count": int(counts[SEVERE]),
+        "category_counts": {name: int(counts[i]) for i, name in enumerate(CATEGORIES)},
+        "scored_cell_count": int(scored.sum()),
+        "total_cell_count": int(len(scored)),
+        "intersection_count": int(result["count"].sum()),
+    }
+
+
+def run_sensitivity_loop(
+    profiles: list | None = None,
+    data: ScoringData | None = None,
+    out_path: Path = SWEEP_REPORT,
+    agg_mode: str = "mean",
+    top_n: int = 10,
+) -> dict:
+    """Score every profile and report which cells change category against the default weights."""
+    data = data or default_data()
+    profiles = profiles or PRESETS
+    base_params = ScoreParams(agg_mode=agg_mode)
+    base = score_intersections_and_aggregate(base_params, data)
+
+    iterations = []
+    for profile in profiles:
+        params = replace(profile["params"], agg_mode=agg_mode)
+        result = score_intersections_and_aggregate(params, data)
+        delta = result["score"] - base["score"]
+        flipped = np.flatnonzero(result["category"] != base["category"])
+        top = flipped[np.argsort(-np.abs(delta[flipped]), kind="stable")][:top_n]
+        iterations.append({
+            "name": profile["name"],
+            "params": asdict(params),
+            **summarize(result),
+            "flipped_cell_count": int(len(flipped)),
+            "top_flipped_cells": [
+                {
+                    "h3_index": data.cell_ids[i],
+                    "borough": data.boroughs[i],
+                    "from": CATEGORIES[base["category"][i]],
+                    "to": CATEGORIES[result["category"][i]],
+                    "score": round(float(result["score"][i]), 1),
+                    "delta": round(float(delta[i]), 1),
+                }
+                for i in top
+            ],
+        })
+
+    report = {"baseline": asdict(base_params), "iterations": iterations}
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2))
+
+    columns = ["name", "citywide_mean", "severe_cell_count", "flipped_cell_count"]
+    with open(out_path.with_suffix(".csv"), "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(iterations)
+    return report
+
+
+if __name__ == "__main__":
+    for row in run_sensitivity_loop()["iterations"]:
+        print(
+            f"{row['name']:<26} mean={row['citywide_mean']:<6} "
+            f"severe={row['severe_cell_count']:<5} flipped={row['flipped_cell_count']}"
+        )
