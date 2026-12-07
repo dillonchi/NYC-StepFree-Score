@@ -124,6 +124,28 @@ def gtfs_features(
     return features
 
 
+def accessible_stops(layer: str) -> list[tuple[float, float]]:
+    """(lon, lat) of stops the feed marks wheelchair accessible, downloading it if needed."""
+    config = LAYERS[layer]
+    points = []
+    for name, url in config["feeds"]:
+        path = _cached(name, url)
+        if path is None:  # manual feed that has not been saved
+            continue
+        with zipfile.ZipFile(path) as feed:
+            served = None
+            if config.get("route_type"):
+                routes = {r["route_id"] for r in _rows(feed, "routes.txt") if r["route_type"] == config["route_type"]}
+                trips = {r["trip_id"] for r in _rows(feed, "trips.txt") if r["route_id"] in routes}
+                served = {r["stop_id"] for r in _rows(feed, "stop_times.txt") if r["trip_id"] in trips}
+            for row in _rows(feed, "stops.txt"):
+                if row.get("wheelchair_boarding") != "1":  # GTFS: 1 = accessible, 2 = not, 0 = unknown
+                    continue
+                if served is None or row["stop_id"] in served:
+                    points.append(tuple(_point(row, "stop")))
+    return points
+
+
 def subway_station_features() -> list[dict]:
     """Stations come from the accessibility dataset so each one carries its ADA status."""
     stations = json.loads(SUBWAY_STATIONS.read_text())["features"]

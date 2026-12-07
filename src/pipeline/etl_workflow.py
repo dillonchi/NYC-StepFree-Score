@@ -32,7 +32,7 @@ def aggregate_intersections_to_h3() -> gpd.GeoDataFrame:
     grid["ramp_count"] = np.bincount(data.cell, weights=data.ramps, minlength=len(grid)).astype(int)
     grid["avg_ramps_per_intersection"] = result["avg_ramps"].round(1)
     grid["base_ramp_barrier"] = result["ramp_pts"].round(1)
-    grid["bus_gap_penalty"] = result["bus_pts"].round(1)
+    grid["bus_gap_penalty"] = result["transit_pts"].round(1)
     grid["subway_desert_penalty"] = result["subway_pts"].round(1)
     grid["inaccessibility_score"] = result["score"].round(1)
     grid["max_intersection_score"] = result["max_score"].round(1)

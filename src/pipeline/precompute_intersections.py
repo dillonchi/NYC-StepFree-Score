@@ -6,6 +6,7 @@ them live without repeating any spatial work.
 Run from the project root, after clean_transit.py:
     python src/pipeline/precompute_intersections.py
 """
+import sys
 from pathlib import Path
 
 import geopandas as gpd
@@ -17,6 +18,10 @@ from shapely.geometry import shape
 from sklearn.cluster import DBSCAN
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from src.pipeline.build_transit_layers import accessible_stops  # noqa: E402
+
 RAMPS_CSV = ROOT / "data/raw/pedestrian_ramps.csv"
 BOROUGHS_GEOJSON = ROOT / "data/raw/nyc_boroughs.geojson"
 BUS_STOPS_GEOJSON = ROOT / "data/processed/mta_bus_stops.geojson"
@@ -84,6 +89,14 @@ def add_features(intersections: pd.DataFrame) -> pd.DataFrame:
     out["nearest_bus_m"] = _nearest_meters(xy, bus)
     out["nearest_non_ada_subway_m"] = _nearest_meters(xy, subway[ada != "1"])
     out["nearest_ada_subway_m"] = _nearest_meters(xy, subway[ada == "1"])
+
+    for column, layers in [
+        ("nearest_accessible_rail_m", ["lirr", "metro_north"]),
+        ("nearest_ferry_m", ["nyc_ferry", "si_ferry"]),
+    ]:
+        points = [point for layer in layers for point in accessible_stops(layer)]
+        lon, lat = zip(*points) if points else ((), ())
+        out[column] = _nearest_meters(xy, gpd.GeoDataFrame(geometry=gpd.points_from_xy(lon, lat), crs=WGS84_CRS))
 
     wgs84 = gpd.GeoSeries(gpd.points_from_xy(out["x"], out["y"]), crs=NYC_METRIC_CRS).to_crs(WGS84_CRS)
     out["lat"], out["lon"] = wgs84.y.to_numpy(), wgs84.x.to_numpy()

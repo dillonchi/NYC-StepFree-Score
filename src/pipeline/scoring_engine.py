@@ -26,6 +26,8 @@ MIDBLOCK_ISOLATION_M = 50.0
 
 @dataclass(frozen=True)
 class ScoreParams:
+    # w_bus and bus_radius_m now cover all step-free transit; the names are kept so
+    # saved profiles keep loading.
     w_ramp: float = 70
     w_bus: float = 20
     w_subway: float = 10
@@ -44,7 +46,7 @@ class ScoreParams:
         wr, wb, ws = self.weights()
         return (
             f"score = {wr:.1f} × (1 − min(ramps, expected) / expected)"
-            f" + {wb:.1f} × [nearest bus > {self.bus_radius_m:.0f} m]"
+            f" + {wb:.1f} × [nearest step-free transit > {self.bus_radius_m:.0f} m]"
             f" + {ws:.1f} × [non-ADA subway ≤ {self.subway_radius_m:.0f} m]"
             f"\nexpected = {self.target_ramps} ramps, or {min(MIDBLOCK_RAMPS, self.target_ramps)} at a mid-block crossing"
         )
@@ -76,7 +78,10 @@ class ScoringData:
         frame = intersections.iloc[order]
         self.cell = cell.to_numpy()[order].astype(np.int64)
         self.ramps = frame["ramp_count"].to_numpy(float)
-        self.bus_m = frame["nearest_bus_m"].to_numpy(float)
+        # Closest of: bus stop, accessible subway, accessible rail station, ferry landing.
+        self.stepfree_m = frame[
+            ["nearest_bus_m", "nearest_ada_subway_m", "nearest_accessible_rail_m", "nearest_ferry_m"]
+        ].to_numpy(float).min(axis=1)
         self.subway_m = frame["nearest_non_ada_subway_m"].to_numpy(float)
         self.lat = frame["lat"].to_numpy(float)
         self.lon = frame["lon"].to_numpy(float)
@@ -117,14 +122,14 @@ def default_data() -> ScoringData:
 
 
 def score_intersections(params: ScoreParams, data: ScoringData) -> tuple[np.ndarray, ...]:
-    """Per-intersection (score, ramp points, bus points, subway points)."""
+    """Per-intersection (score, ramp points, transit points, subway points)."""
     wr, wb, ws = params.weights()
     target = float(params.target_ramps)
     expected = np.where(data.midblock, min(MIDBLOCK_RAMPS, target), target)
     ramp = wr * (1.0 - np.minimum(data.ramps, expected) / expected)
-    bus = wb * (data.bus_m > params.bus_radius_m)
+    transit = wb * (data.stepfree_m > params.bus_radius_m)
     subway = ws * (data.subway_m <= params.subway_radius_m)
-    return ramp + bus + subway, ramp, bus, subway
+    return ramp + transit + subway, ramp, transit, subway
 
 
 def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | None = None) -> dict:
@@ -135,8 +140,8 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
     interpolated between the two intersections that bracket the percentile.
     """
     data = data or default_data()
-    score, ramp, bus, subway = score_intersections(params, data)
-    parts = (ramp, bus, subway)
+    score, ramp, transit, subway = score_intersections(params, data)
+    parts = (ramp, transit, subway)
     n_cells = len(data.cell_ids)
     occ, starts, sizes = data.occupied, data.starts, data.sizes
 
@@ -176,11 +181,11 @@ def score_intersections_and_aggregate(params: ScoreParams, data: ScoringData | N
         "count": data.count,
         "avg_ramps": data.avg_ramps,
         "ramp_pts": cell_parts[0],
-        "bus_pts": cell_parts[1],
+        "transit_pts": cell_parts[1],
         "subway_pts": cell_parts[2],
         "category": category,
         "midblock_count": data.midblock_count,
-        "bus_far_count": data.per_cell_count(data.bus_m > params.bus_radius_m),
+        "no_transit_count": data.per_cell_count(data.stepfree_m > params.bus_radius_m),
         "subway_near_count": data.per_cell_count(data.subway_m <= params.subway_radius_m),
     }
 

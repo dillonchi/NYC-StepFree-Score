@@ -21,7 +21,7 @@ The first start downloads any missing raw files, builds the intersection feature
 
 Put `CARTO_API_KEY` in `.env` for the CARTO Voyager basemap (see `.env.example`). Without a key the map uses Esri Light Gray Canvas.
 
-Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), no bus stop within reach, and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
+Each intersection gets a barrier score from 0 to 100, made of three weighted parts: missing ramps against an expected count (8 by default, or 2 for a mid-block crossing), no step-free transit within reach (a bus stop, a fully accessible subway station, an accessible LIRR or Metro-North station, or a ferry landing), and a non-ADA or partly ADA subway station nearby. Scores roll up to H3 resolution-9 cells. Weights and distances change live in the left panel.
 
 Read the scores with two limits in mind:
 
@@ -29,7 +29,9 @@ Read the scores with two limits in mind:
 - Ramps within 28 m of each other, chained together, count as one intersection. Dense or divided streets can merge into one large cluster.
 - A "mid-block crossing" is inferred, not recorded: exactly 2 ramps on 2 corners with no other cluster within 50 m. Some may be real intersections that lack ramps.
 
-The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-North and NYC Ferry routes in the colors published in each operator's schedule feed. These layers are for viewing and do not change scores. Subway stations show their accessibility status. Zoom in to see stops.
+The left panel can also draw subway and Staten Island Railway, bus, LIRR, Metro-North and NYC Ferry routes in the colors published in each operator's schedule feed. Turning a layer on or off does not change scores. Subway stations show their accessibility status. Zoom in to see stops.
+
+Accessibility for rail and ferry stops comes from the `wheelchair_boarding` field in their schedule feeds. The bus feeds have no such field, so every bus stop counts. Distances are straight lines, not walking routes.
 
 For the Staten Island Ferry, download [siferry-gtfs.zip](https://www.nyc.gov/html/dot/downloads/misc/siferry-gtfs.zip) in a browser, save it as `data/raw/gtfs/si_ferry.zip`, and run `./start.sh --rebuild`.
 

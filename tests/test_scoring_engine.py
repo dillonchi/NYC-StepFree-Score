@@ -25,6 +25,9 @@ def toy_data() -> ScoringData:
         "nearest_intersection_m": [90.0, 90.0, 90.0],
         "nearest_bus_m": [50.0, 200.0, 500.0],
         "nearest_non_ada_subway_m": [1000.0, 1000.0, 100.0],
+        "nearest_ada_subway_m": [9000.0] * 3,
+        "nearest_accessible_rail_m": [9000.0] * 3,
+        "nearest_ferry_m": [9000.0] * 3,
         "lat": [40.7, 40.7, 40.7],
         "lon": [-74.0, -74.0, -74.0],
     })
@@ -38,7 +41,7 @@ class ScoringTest(unittest.TestCase):
         for mode, expected in [("mean", 45.833), ("max", 82.5), ("p75", 68.75)]:
             result = score_intersections_and_aggregate(ScoreParams(agg_mode=mode), data)
             self.assertAlmostEqual(result["score"][0], expected, places=2, msg=mode)
-            parts = result["ramp_pts"][0] + result["bus_pts"][0] + result["subway_pts"][0]
+            parts = result["ramp_pts"][0] + result["transit_pts"][0] + result["subway_pts"][0]
             self.assertAlmostEqual(parts, result["score"][0], places=6, msg=mode)
             self.assertEqual(result["max_score"][0], 82.5)
 
@@ -60,7 +63,29 @@ class ScoringTest(unittest.TestCase):
 
     def test_radius_changes_bus_points(self):
         result = score_intersections_and_aggregate(ScoreParams(bus_radius_m=400), toy_data())
-        self.assertAlmostEqual(result["bus_pts"][0], 20 / 3, places=6)
+        self.assertAlmostEqual(result["transit_pts"][0], 20 / 3, places=6)
+
+    def test_any_step_free_option_in_reach_removes_the_penalty(self):
+        # Intersections two and three are beyond 175 m of a bus stop.
+        for column in ["nearest_ada_subway_m", "nearest_accessible_rail_m", "nearest_ferry_m"]:
+            data_frame = pd.DataFrame({
+                "h3_index": ["A"] * 3,
+                "ramp_count": [8] * 3,
+                "corner_count": [4] * 3,
+                "nearest_intersection_m": [90.0] * 3,
+                "nearest_bus_m": [50.0, 200.0, 500.0],
+                "nearest_non_ada_subway_m": [1000.0] * 3,
+                "nearest_ada_subway_m": [9000.0] * 3,
+                "nearest_accessible_rail_m": [9000.0] * 3,
+                "nearest_ferry_m": [9000.0] * 3,
+                "lat": [40.7] * 3,
+                "lon": [-74.0] * 3,
+            })
+            data_frame[column] = [9000.0, 175.0, 9000.0]  # exactly at the limit counts
+            data = ScoringData(data_frame, ["A"], ["Queens"])
+            result = score_intersections_and_aggregate(ScoreParams(), data)
+            self.assertEqual(result["no_transit_count"].tolist(), [1], msg=column)
+            self.assertAlmostEqual(result["transit_pts"][0], 20 / 3, places=6, msg=column)
 
     def test_isolated_two_corner_crossing_expects_two_ramps(self):
         frame = pd.DataFrame({
@@ -70,6 +95,9 @@ class ScoringTest(unittest.TestCase):
             "nearest_intersection_m": [80.0, 35.0, 80.0, 80.0],  # B has a close neighbour
             "nearest_bus_m": [50.0] * 4,
             "nearest_non_ada_subway_m": [1000.0] * 4,
+            "nearest_ada_subway_m": [9000.0] * 4,
+            "nearest_accessible_rail_m": [9000.0] * 4,
+            "nearest_ferry_m": [9000.0] * 4,
             "lat": [40.7] * 4,
             "lon": [-74.0] * 4,
         })
@@ -82,7 +110,7 @@ class ScoringTest(unittest.TestCase):
 
     def test_counts_intersections_behind_each_penalty(self):
         result = score_intersections_and_aggregate(ScoreParams(), toy_data())
-        self.assertEqual(result["bus_far_count"].tolist(), [2, 0])
+        self.assertEqual(result["no_transit_count"].tolist(), [2, 0])
         self.assertEqual(result["subway_near_count"].tolist(), [1, 0])
 
     def test_sweep_writes_report(self):

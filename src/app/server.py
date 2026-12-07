@@ -214,7 +214,7 @@ def intersections(req: DotsRequest):
                 round(float(data.lon[i]), 6),
                 round(float(scores[i]), 1),
                 int(data.ramps[i]),
-                round(float(data.bus_m[i])),
+                round(float(data.stepfree_m[i])),
                 round(float(data.subway_m[i])),
                 int(data.midblock[i]),
             ]
