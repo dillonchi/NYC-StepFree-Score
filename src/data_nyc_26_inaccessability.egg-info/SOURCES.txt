@@ -1,6 +1,0 @@
-pyproject.toml
-src/data_nyc_26_inaccessability.egg-info/PKG-INFO
-src/data_nyc_26_inaccessability.egg-info/SOURCES.txt
-src/data_nyc_26_inaccessability.egg-info/dependency_links.txt
-src/data_nyc_26_inaccessability.egg-info/requires.txt
-src/data_nyc_26_inaccessability.egg-info/top_level.txt

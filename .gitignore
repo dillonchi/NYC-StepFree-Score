@@ -1,10 +1,24 @@
+# Python
 venv/
 .venv/
+.venv
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Data (re-downloadable)
 data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
-__pycache__/
-*.pyc
+
+# Secrets & local environment
+.env
+.env.local
+
+# Generated Folium HTML maps (embed tile API keys in plaintext)
+notebooks/*.html
+notebooks/output/
+
 .DS_Store
 .ipynb_checkpoints/
